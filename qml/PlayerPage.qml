@@ -33,6 +33,8 @@ Page {
     property bool historyAdded: false
     property var playerWindow: null
     property bool showQueue: false
+    // Playback settings bar (tracks/quality/speed) starts collapsed.
+    property bool showSettings: false
     property bool autoPlay: true
 
     function resetShareButton() {
@@ -823,35 +825,10 @@ Page {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 12
-
-                        Label {
-                            Layout.fillWidth: true
-                            Layout.minimumHeight: 24
-                            verticalAlignment: Text.AlignVCenter
-                            visible: page.videoChannel.length > 0
-                            text: page.videoChannel
-                            color: channelMouse.containsMouse ? "#6cb9ff" : effectiveTheme.textColor
-                            opacity: channelMouse.containsMouse ? 1.0 : 0.7
-                            font.pixelSize: 12
-                            font.underline: channelMouse.containsMouse
-                            elide: Text.ElideRight
-
-                            MouseArea {
-                                id: channelMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: function(mouse) {
-                                    mouse.accepted = true
-                                    page.channelClicked(page.videoChannelId, page.videoChannelUrl, page.videoChannel)
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            visible: page.effectiveMpv
-                            spacing: 8
+                        // Collapsed by default; the cog in the transport
+                        // bar toggles it for the active mpv session.
+                        visible: page.effectiveMpv && page.showSettings
+                        spacing: 8
                             Label {
                                 text: qsTr("Subtitles:")
                                 color: effectiveTheme.textColor
@@ -951,7 +928,6 @@ Page {
                                 ToolTip.text: qsTr("Playback speed ([ / ])")
                                 ToolTip.visible: hovered
                             }
-                        }
                     }
 
                     Label {
@@ -1049,6 +1025,22 @@ Page {
                             ToolTip.text: qsTr("Volume")
                             ToolTip.visible: hovered
                         }
+                        ToolButton {
+                            id: settingsToggle
+                            // The settings bar only applies to mpv playback.
+                            visible: page.effectiveMpv
+                            checkable: true
+                            checked: page.showSettings
+                            text: "\u2699" // ⚙
+                            Accessible.name: qsTr("Toggle playback settings")
+                            Accessible.checked: checked
+                            ToolTip.text: qsTr("Show/hide playback settings")
+                            ToolTip.visible: hovered
+                            onToggled: {
+                                page.showSettings = checked
+                                page.pokeBars() // keep the auto-hiding bars up
+                            }
+                        }
                         Label {
                             // On the mpv path Speed lives in the options row
                             // next to Quality; here it is the fallback control.
@@ -1078,12 +1070,37 @@ Page {
                         }
                     }
 
-                    // Views/likes + Info toggle (shared by mpv and fallback paths).
+                    // Channel + views/likes + Info toggle (shared by mpv and fallback paths).
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
                         Label {
                             Layout.fillWidth: true
+                            Layout.minimumHeight: 24
+                            verticalAlignment: Text.AlignVCenter
+                            visible: page.videoChannel.length > 0
+                            text: page.videoChannel
+                            color: channelMouse.containsMouse ? "#6cb9ff" : effectiveTheme.textColor
+                            opacity: channelMouse.containsMouse ? 1.0 : 0.7
+                            font.pixelSize: 12
+                            font.underline: channelMouse.containsMouse
+                            elide: Text.ElideRight
+
+                            MouseArea {
+                                id: channelMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: function(mouse) {
+                                    mouse.accepted = true
+                                    page.channelClicked(page.videoChannelId, page.videoChannelUrl, page.videoChannel)
+                                }
+                            }
+                        }
+                        Label {
+                            // Keep the view count readable; let the channel
+                            // name above absorb the remaining width.
+                            Layout.maximumWidth: 260
                             text: videoDetails.loading ? qsTr("Loading details…")
                                 : (videoDetails.viewCount >= 0 ? qsTr("%1 views • %2 likes").arg(videoDetails.viewCount.toLocaleString()).arg(videoDetails.likeCount >= 0 ? videoDetails.likeCount.toLocaleString() : "–") : "")
                             color: effectiveTheme.textColor

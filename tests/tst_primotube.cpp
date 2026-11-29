@@ -848,6 +848,37 @@ private slots:
         QVERIFY(!src.contains(QStringLiteral("speedBox.currentIndex + delta")));
     }
 
+    void testPlayerSettingsToggle() {
+        // The cog toggle must start collapsed and drive the mpv options bar.
+        const QString path = QStringLiteral(PRIMOTUBE_SOURCE_DIR)
+                             + QStringLiteral("/qml/PlayerPage.qml");
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text),
+                 qPrintable(QStringLiteral("Cannot read %1").arg(path)));
+        const QString src = QString::fromUtf8(file.readAll());
+        QVERIFY(src.contains(QStringLiteral("property bool showSettings: false")));
+        QVERIFY(src.contains(QStringLiteral("visible: page.effectiveMpv && page.showSettings")));
+        QVERIFY(src.contains(QStringLiteral("id: settingsToggle")));
+        QVERIFY(src.contains(QStringLiteral("checkable: true")));
+        QVERIFY(src.contains(QStringLiteral("checked: page.showSettings")));
+    }
+
+    void testChannelTitleInBottomBar() {
+        // The clickable channel title must live in the bottom views/likes
+        // bar, not in the cog-collapsed settings row.
+        const QString path = QStringLiteral(PRIMOTUBE_SOURCE_DIR)
+                             + QStringLiteral("/qml/PlayerPage.qml");
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text),
+                 qPrintable(QStringLiteral("Cannot read %1").arg(path)));
+        const QString src = QString::fromUtf8(file.readAll());
+        const int bar = src.indexOf(QStringLiteral("views/likes + Info toggle"));
+        const int title = src.indexOf(QStringLiteral("id: channelMouse"));
+        QVERIFY(bar >= 0);
+        QVERIFY(title > bar);
+        QVERIFY(src.contains(QStringLiteral("text: page.videoChannel")));
+    }
+
     void testDarkModeContrastColors() {
         // Material style ignores palette roles on TabButton/Slider; these
         // controls must use the attached Material properties instead, with a
