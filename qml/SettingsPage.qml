@@ -1,6 +1,7 @@
 import QtCore
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
 
@@ -286,8 +287,7 @@ Page {
                             Layout.fillWidth: true
                             from: 0
                             to: 1
-                            palette.highlight: effectiveTheme.qccHighlight
-                            palette.mid: effectiveTheme.qccMid
+                            Material.accent: effectiveTheme.readableAccent
                             // Single-writer rule: this slider writes
                             // settingsManager.volume; PlayerPage syncs from it.
                             Binding {

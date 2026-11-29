@@ -848,6 +848,28 @@ private slots:
         QVERIFY(!src.contains(QStringLiteral("speedBox.currentIndex + delta")));
     }
 
+    void testDarkModeContrastColors() {
+        // Material style ignores palette roles on TabButton/Slider; these
+        // controls must use the attached Material properties instead, with a
+        // contrast-safe accent from the theme.
+        const QString qmlDir = QStringLiteral(PRIMOTUBE_SOURCE_DIR) + QStringLiteral("/qml/");
+        auto readQml = [&qmlDir](const QString &name) {
+            QFile file(qmlDir + name);
+            return file.open(QIODevice::ReadOnly | QIODevice::Text)
+                       ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        const QString theme = readQml(QStringLiteral("Theme.qml"));
+        QVERIFY(theme.contains(QStringLiteral("property color readableAccent")));
+        QVERIFY(theme.contains(QStringLiteral("function brightenForDark")));
+        const QString search = readQml(QStringLiteral("SearchPage.qml"));
+        QVERIFY(search.contains(QStringLiteral("Material.accent: effectiveTheme.readableAccent")));
+        QVERIFY(search.contains(QStringLiteral("Material.foreground: effectiveTheme.textColor")));
+        const QString player = readQml(QStringLiteral("PlayerPage.qml"));
+        QVERIFY(player.contains(QStringLiteral("Material.accent: effectiveTheme.readableAccent")));
+        const QString settings = readQml(QStringLiteral("SettingsPage.qml"));
+        QVERIFY(settings.contains(QStringLiteral("Material.accent: effectiveTheme.readableAccent")));
+    }
+
     void testDownloadArgvOrder() {
         // Regression: the android fallback used to insert its options after
         // "-o", so yt-dlp consumed "--extractor-args" as the output template.

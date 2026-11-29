@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import Qt5Compat.GraphicalEffects
@@ -89,12 +90,17 @@ Page {
             TabBar {
                 id: tabBar
                 Layout.fillWidth: true
+                // Material colors selected tab text, unselected text and the
+                // selection underline from these attached properties; the
+                // TabButton palette roles are ignored by that style.
+                Material.accent: effectiveTheme.readableAccent
+                Material.foreground: effectiveTheme.textColor
                 background: Rectangle { color: effectiveTheme.surfaceColor }
-                TabButton { text: qsTr("Home"); palette.buttonText: effectiveTheme.textColor; palette.highlight: effectiveTheme.qccHighlight }
-                TabButton { text: qsTr("Search Results"); palette.buttonText: effectiveTheme.textColor; palette.highlight: effectiveTheme.qccHighlight }
-                TabButton { text: qsTr("Watch History"); palette.buttonText: effectiveTheme.textColor; palette.highlight: effectiveTheme.qccHighlight }
-                TabButton { text: qsTr("Favorites"); palette.buttonText: effectiveTheme.textColor; palette.highlight: effectiveTheme.qccHighlight }
-                TabButton { text: qsTr("Channels"); palette.buttonText: effectiveTheme.textColor; palette.highlight: effectiveTheme.qccHighlight }
+                TabButton { text: qsTr("Home") }
+                TabButton { text: qsTr("Search Results") }
+                TabButton { text: qsTr("Watch History") }
+                TabButton { text: qsTr("Favorites") }
+                TabButton { text: qsTr("Channels") }
             }
         }
     }

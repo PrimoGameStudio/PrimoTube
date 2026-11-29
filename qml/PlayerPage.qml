@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Window
 import QtMultimedia
@@ -996,8 +997,9 @@ Page {
                             from: 0
                             to: page.cachedDur > 0 ? page.cachedDur : 1
                             enabled: page.cachedDur > 0
-                            palette.highlight: effectiveTheme.qccHighlight
-                            palette.mid: effectiveTheme.qccMid
+                            // Material draws groove/fill/handle from
+                            // Material.accentColor; palette roles are ignored.
+                            Material.accent: effectiveTheme.readableAccent
                             // Update from playback only when the user is not
                             // dragging; otherwise the binding fights the drag.
                             Binding {
@@ -1027,8 +1029,7 @@ Page {
                             Layout.preferredWidth: 110
                             from: 0
                             to: 1
-                            palette.highlight: effectiveTheme.qccHighlight
-                            palette.mid: effectiveTheme.qccMid
+                            Material.accent: effectiveTheme.readableAccent
                             Binding {
                                 target: volumeSlider
                                 property: "value"
