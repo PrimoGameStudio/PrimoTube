@@ -79,8 +79,10 @@ void MpvController::observeProperties()
     mpv_observe_property(m_mpv, 0, "track-list", MPV_FORMAT_NODE);
     mpv_observe_property(m_mpv, 0, "sid", MPV_FORMAT_INT64);
     mpv_observe_property(m_mpv, 0, "aid", MPV_FORMAT_INT64);
+    // Only "paused-for-cache" describes buffering. "core-idle" is
+    // intentionally not observed: it becomes true when there is no file
+    // loaded (after stop() or EOF), which is the opposite of loading.
     mpv_observe_property(m_mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG);
-    mpv_observe_property(m_mpv, 0, "core-idle", MPV_FORMAT_FLAG);
     mpv_observe_property(m_mpv, 0, "eof-reached", MPV_FORMAT_FLAG);
 }
 
@@ -100,7 +102,10 @@ void MpvController::load(const QString &url)
     m_lastError.clear();
     m_eofEmitted = false;
     m_cacheStalled = false;
-    m_coreIdleStalled = false;
+    m_sessionActive = true;
+    // Invalidate the previous session: an END_FILE from it must not tear down
+    // the load we are about to start. The real id arrives with START_FILE.
+    m_currentEntryId = -1;
     setLoading(true);
     // Issue play-state change via observe event; avoid optimistic emits here
     // so QML doesn't flicker before mpv confirms.
@@ -111,7 +116,15 @@ void MpvController::load(const QString &url)
     checkError(mpv_set_property(m_mpv, "speed", MPV_FORMAT_DOUBLE, &m_speed), "set speed");
     const QByteArray u = url.trimmed().toUtf8();
     const char *args[] = {"loadfile", u.constData(), "replace", nullptr};
-    checkError(mpv_command_async(m_mpv, 0, args), "loadfile");
+    // Tag the async command so its reply can be matched to this specific
+    // load. A stale reply from a superseded load must not fail the new one.
+    uint64_t tag = ++m_loadRequestId;
+    if (tag == 0) // wrapped around; 0 is reserved for "no pending reply"
+        tag = ++m_loadRequestId;
+    m_pendingLoadReply = tag;
+    const int rc = mpv_command_async(m_mpv, tag, args);
+    if (rc < 0)
+        failLoading("loadfile", rc); // queuing failed: no reply will arrive
 }
 
 void MpvController::play()
@@ -133,8 +146,19 @@ void MpvController::stop()
 {
     if (!m_mpv)
         return;
+    // Invalidate an in-flight load and any late events from it: neither may
+    // re-enable the spinner or report an error once the user has stopped.
+    if (m_pendingLoadReply != 0) {
+        // stop() only queues a command; a queued loadfile can still execute
+        // afterwards. Abort it so it never becomes a playing session.
+        mpv_abort_async_command(m_mpv, m_pendingLoadReply);
+        m_pendingLoadReply = 0;
+    }
+    m_sessionActive = false;
+    m_currentEntryId = -1;
+    m_cacheStalled = false;
     const char *args[] = {"stop", nullptr};
-    mpv_command_async(m_mpv, 0, args);
+    checkError(mpv_command_async(m_mpv, 0, args), "stop");
     setPlaying(false);
     setPosition(0);
     setLoading(false);
@@ -309,21 +333,18 @@ void MpvController::onMpvEvents()
                 m_audioId = static_cast<int>(*static_cast<int64_t *>(prop->data));
                 emit audioIdChanged();
             } else if (name == QLatin1String("paused-for-cache")) {
-                // Buffering state drives the loading indicator so stalls
-                // show a spinner instead of a frozen frame. Both flags must
-                // clear before loading clears (AND, not OR).
+                // Buffering drives the spinner so stalls show a frozen frame
+                // as loading. It only counts while a file session is active;
+                // stale events delivered during stop()/teardown are ignored.
                 if (prop->format == MPV_FORMAT_FLAG) {
                     m_cacheStalled = *static_cast<int *>(prop->data) != 0;
                     updateLoadingFromStallFlags();
                 }
-            } else if (name == QLatin1String("core-idle")) {
-                if (prop->format == MPV_FORMAT_FLAG) {
-                    m_coreIdleStalled = *static_cast<int *>(prop->data) != 0;
-                    updateLoadingFromStallFlags();
-                }
             } else if (name == QLatin1String("eof-reached") && prop->format == MPV_FORMAT_FLAG) {
                 const bool eof = *static_cast<int *>(prop->data) != 0;
-                if (eof && !m_eofEmitted) {
+                // No entry id means no confirmed session — a stale event from
+                // the previous file must not advance the queue.
+                if (eof && !m_eofEmitted && m_currentEntryId >= 0) {
                     m_eofEmitted = true;
                     setPlaying(false);
                     emit endOfFile();
@@ -333,26 +354,38 @@ void MpvController::onMpvEvents()
         }
         case MPV_EVENT_FILE_LOADED:
             m_cacheStalled = false;
-            m_coreIdleStalled = false;
+            m_pendingLoadReply = 0; // the loadfile succeeded; ignore its reply
+            m_sessionActive = true;
             setLoading(false);
-            setPlaying(true);
+            // Loading a next video while paused must not report it as playing:
+            // mpv emits no new "pause" change when the value stayed the same.
+            setPlaying(shouldPlayOnFileLoaded(m_paused));
             break;
-        case MPV_EVENT_START_FILE:
+        case MPV_EVENT_START_FILE: {
+            auto *sf = static_cast<mpv_event_start_file *>(event->data);
+            m_currentEntryId = sf ? sf->playlist_entry_id : -1;
             m_cacheStalled = false;
-            m_coreIdleStalled = false;
+            m_sessionActive = true;
             setLoading(true);
             break;
+        }
         case MPV_EVENT_END_FILE: {
             auto *ef = static_cast<mpv_event_end_file *>(event->data);
+            if (!ef || shouldIgnoreEndFile(m_currentEntryId, ef->playlist_entry_id))
+                break; // stale event from a superseded load
+            m_cacheStalled = false;
+            m_sessionActive = false;
+            m_currentEntryId = -1;
+            m_pendingLoadReply = 0;
             setLoading(false);
+            // Any end reason means there is no playback, including STOP/QUIT.
+            setPlaying(false);
             if (ef->reason == MPV_END_FILE_REASON_EOF) {
                 if (!m_eofEmitted) {
                     m_eofEmitted = true;
-                    setPlaying(false);
                     emit endOfFile();
                 }
             } else if (ef->reason == MPV_END_FILE_REASON_ERROR) {
-                setPlaying(false);
                 m_lastError = QString::fromUtf8(mpv_error_string(ef->error));
                 if (m_lastError.isEmpty())
                     m_lastError = tr("Playback failed.");
@@ -360,6 +393,16 @@ void MpvController::onMpvEvents()
             }
             break;
         }
+        case MPV_EVENT_COMMAND_REPLY:
+            // Safety net for command-level rejection (bad state/options).
+            // Real playback failures arrive as END_FILE(ERROR) below — mpv
+            // replies success to loadfile even when the file cannot open.
+            if (event->reply_userdata != 0
+                && event->reply_userdata == m_pendingLoadReply
+                && event->error < 0) {
+                failLoading("loadfile", event->error);
+            }
+            break;
         case MPV_EVENT_LOG_MESSAGE:
             break;
         default:
@@ -414,9 +457,45 @@ void MpvController::parseTrackList(const mpv_node &node)
     }
 }
 
+bool MpvController::shouldShowLoading(bool sessionActive, bool buffering)
+{
+    // "core-idle" is not an input here: it means no file is loaded, which is
+    // the opposite of loading. A stale buffering event after stop()/EOF must
+    // not resurrect the spinner either.
+    return sessionActive && buffering;
+}
+
+bool MpvController::shouldIgnoreEndFile(int64_t currentEntryId, int64_t eventEntryId)
+{
+    // Before START_FILE we have no confirmed entry id, so every END_FILE is
+    // from an earlier load. Afterwards only the matching id is authoritative.
+    return currentEntryId < 0 || eventEntryId != currentEntryId;
+}
+
+bool MpvController::shouldPlayOnFileLoaded(bool paused)
+{
+    return !paused;
+}
+
 void MpvController::updateLoadingFromStallFlags()
 {
-    setLoading(m_cacheStalled || m_coreIdleStalled);
+    setLoading(shouldShowLoading(m_sessionActive, m_cacheStalled));
+}
+
+void MpvController::failLoading(const char *what, int err)
+{
+    qWarning() << "MpvController:" << what << "failed:" << mpv_error_string(err);
+    m_pendingLoadReply = 0;
+    m_sessionActive = false;
+    m_currentEntryId = -1;
+    m_cacheStalled = false;
+    m_lastError = QString::fromUtf8(mpv_error_string(err));
+    if (m_lastError.isEmpty())
+        m_lastError = tr("Playback failed.");
+    setPlaying(false);
+    setLoading(false);
+    // QML's Connections handler turns this into a fallback-player retry.
+    emit errorOccurred(m_lastError);
 }
 
 void MpvController::setPlaying(bool v)

@@ -25,6 +25,8 @@ add_executable(tst_primotube
     ../src/queuemanager.cpp
     ../src/mprisadapter.cpp
 )
+target_compile_definitions(tst_primotube PRIVATE
+    PRIMOTUBE_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/..\")
 target_link_libraries(tst_primotube PRIVATE
     Qt6::Core
     Qt6::Test

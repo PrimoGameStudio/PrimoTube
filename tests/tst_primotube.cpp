@@ -228,8 +228,10 @@ private slots:
         QVERIFY(YtdlpUpdater::compareVersions("2025.01.01", "2026.08.19") < 0);
         QVERIFY(YtdlpUpdater::compareVersions("2026.08.20", "2026.08.19") > 0);
         QVERIFY(YtdlpUpdater::compareVersions("2026.8.19", "2026.08.19") == 0);
-        // Nightly suffixes must not collapse to 0 via toInt().
-        QVERIFY(YtdlpUpdater::compareVersions("2025.02.19-nightly", "2025.02.19") != 0);
+        // A nightly of a date precedes the stable release of that date and
+        // must not collapse to 0 via toInt().
+        QVERIFY(YtdlpUpdater::compareVersions("2025.02.19-nightly", "2025.02.19") < 0);
+        QVERIFY(YtdlpUpdater::compareVersions("2025.02.19", "2025.02.19-nightly") > 0);
         QCOMPARE(YtdlpUpdater::compareVersions("2025.02.19-nightly", "2025.02.19-nightly"), 0);
     }
 
@@ -274,6 +276,136 @@ private slots:
         // No-ops when idle — must not crash.
         mpv.stop();
         mpv.seek(10);
+    }
+
+    void testPersistenceDedupeAndMerge() {
+        {
+            HistoryManager history(false);
+            history.clear();
+            const QString json = QStringLiteral("[{\"videoId\":\"dup\",\"title\":\"A\"},"
+                                                "{\"videoId\":\"dup\",\"title\":\"B\"}]");
+            QVERIFY(history.importJson(json));
+            QCOMPARE(history.rowCount(), 1);
+            history.clear();
+        }
+        {
+            SubscriptionManager subs;
+            subs.clear();
+            subs.subscribe(QStringLiteral("UC123"), QStringLiteral("Name"), QStringLiteral("@One"),
+                           QStringLiteral("https://youtube.com/@One"), QStringLiteral("https://img/avatar"));
+            // Re-subscribing from a video page without optional fields must
+            // not erase the avatar/handle/url already on disk.
+            subs.subscribe(QStringLiteral("UC123"), QStringLiteral("Name"));
+            const QModelIndex idx = subs.index(0, 0);
+            QCOMPARE(subs.data(idx, SubscriptionManager::AvatarUrlRole).toString(),
+                     QStringLiteral("https://img/avatar"));
+            QCOMPARE(subs.data(idx, SubscriptionManager::HandleRole).toString(), QStringLiteral("@One"));
+            QCOMPARE(subs.rowCount(), 1);
+            subs.clear();
+        }
+    }
+
+    void testLegacyMigrationIsOneTime() {
+        const QString subsPath = DurableJson::filePath(QStringLiteral("subscriptions"));
+        QFile::remove(subsPath);
+        QSettings settings;
+        settings.setValue(QStringLiteral("subscriptionsList"),
+                          QStringLiteral("[{\"channelId\":\"UCLEG\",\"title\":\"Legacy\"}]"));
+        settings.sync();
+        {
+            SubscriptionManager subs;
+            QCOMPARE(subs.rowCount(), 1);
+            QVERIFY(subs.contains(QStringLiteral("UCLEG")));
+        }
+        QVERIFY(!settings.contains(QStringLiteral("subscriptionsList")));
+        // Deleting the JSON store must not resurrect the old legacy entry.
+        QFile::remove(subsPath);
+        {
+            SubscriptionManager subs;
+            QCOMPARE(subs.rowCount(), 0);
+        }
+        QFile::remove(subsPath);
+        settings.remove(QStringLiteral("subscriptionsList"));
+        settings.sync();
+    }
+
+    void testQueueRemoveCurrentDoesNotSkipNext() {
+        // Regression: removing the playing item left the cursor on the next,
+        // unplayed item, but advance() then skipped to currentIndex+1.
+        QueueManager queue;
+        auto add = [&queue](const QString &id) {
+            queue.enqueue(id, QStringLiteral("Title"), QString(), QString(), QString(), QString(), 0);
+        };
+        add(QStringLiteral("a"));
+        add(QStringLiteral("b"));
+        add(QStringLiteral("c"));
+        QSignalSpy itemSpy(&queue, &QueueManager::itemRequested);
+        queue.playIndex(1); // B is playing
+        QCOMPARE(itemSpy.count(), 1);
+        queue.removeAt(1); // remove B while it plays
+        QCOMPARE(queue.rowCount(), 2);
+        QCOMPARE(queue.currentIndex(), 1);
+        QVERIFY(queue.advance());
+        QCOMPARE(queue.currentIndex(), 1);
+        QCOMPARE(queue.currentItem().value(QStringLiteral("videoId")).toString(), QStringLiteral("c"));
+        QCOMPARE(itemSpy.count(), 2);
+        QVERIFY(!queue.advance());
+        queue.clear();
+    }
+
+    void testMpvLoadingStateLogic() {
+        // H2 regression: a buffering spinner only makes sense while a file
+        // session is active. mpv's "core-idle" (no file loaded) must never be
+        // treated as loading, and a stale "paused-for-cache" event delivered
+        // after stop()/EOF must not revive the spinner.
+        QVERIFY(!MpvController::shouldShowLoading(false, false));
+        QVERIFY(!MpvController::shouldShowLoading(false, true));
+        QVERIFY(!MpvController::shouldShowLoading(true, false));
+        QVERIFY(MpvController::shouldShowLoading(true, true));
+    }
+
+    void testMpvLoadErrorSignalled() {
+        // H3 relies on errorOccurred being the single channel that drives
+        // QML's compat-player fallback. A rejected load must report through
+        // it and must not leave the spinner running.
+        MpvController mpv;
+        if (!mpv.available())
+            QSKIP("libmpv unavailable");
+        QSignalSpy errorSpy(&mpv, &MpvController::errorOccurred);
+        mpv.load(QStringLiteral("file:///etc/passwd"));
+        QCOMPARE(errorSpy.count(), 1);
+        QVERIFY(!mpv.lastError().isEmpty());
+        QVERIFY(!mpv.loading());
+    }
+
+    void testMpvSessionEventGuards() {
+        // Late END_FILE/eof events from a superseded load must be discarded,
+        // and FILE_LOADED must respect a paused session.
+        QVERIFY(MpvController::shouldIgnoreEndFile(-1, 1));   // no active entry yet
+        QVERIFY(MpvController::shouldIgnoreEndFile(2, 1));    // stale entry
+        QVERIFY(!MpvController::shouldIgnoreEndFile(2, 2));   // matching entry
+        QVERIFY(MpvController::shouldPlayOnFileLoaded(false));
+        QVERIFY(!MpvController::shouldPlayOnFileLoaded(true));
+    }
+
+    void testMpvAsyncLoadFailureSignalled() {
+#ifdef PRIMOTUBE_HAS_MPV
+        MpvController mpv;
+        if (!mpv.available())
+            QSKIP("libmpv unavailable");
+        // Drive mpv directly: the public load() intentionally rejects
+        // non-YouTube URLs before any command is issued. A bad file must
+        // produce END_FILE(ERROR) -> errorOccurred through the event loop.
+        QSignalSpy errorSpy(&mpv, &MpvController::errorOccurred);
+        const char *args[] = {"loadfile", "file:///etc/passwd", "replace", nullptr};
+        QCOMPARE(mpv_command_async(mpv.handle(), 7, args), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(errorSpy.count() >= 1, 3000);
+        QVERIFY(!mpv.lastError().isEmpty());
+        QVERIFY(!mpv.loading());
+        QVERIFY(!mpv.playing());
+#else
+        QSKIP("libmpv unavailable");
+#endif
     }
 
     void testMpvQmlCallable() {
@@ -409,6 +541,24 @@ private slots:
         QVERIFY(!ChannelUtils::isAllowedPlaybackTarget(QStringLiteral("javascript:alert(1)")));
         QVERIFY(!ChannelUtils::isAllowedPlaybackTarget(QStringLiteral("--ytdl-raw-options=x")));
         QVERIFY(!ChannelUtils::isAllowedPlaybackTarget(QString()));
+    }
+
+    void testUrlValidatorHardening() {
+        // yt-dlp JSON fields are untrusted: only real YouTube URLs may
+        // become channel fetch targets, and stream URLs must be http(s).
+        QVERIFY(ChannelUtils::isAllowedChannelUrl(QStringLiteral("https://www.youtube.com/@Foo")));
+        QVERIFY(ChannelUtils::isAllowedChannelUrl(QStringLiteral("https://www.youtube.com/channel/UC123")));
+        QVERIFY(!ChannelUtils::isAllowedChannelUrl(QStringLiteral("http://evil.example/x")));
+        QVERIFY(!ChannelUtils::isAllowedChannelUrl(QStringLiteral("file:///etc/passwd")));
+        QVERIFY(!ChannelUtils::isAllowedChannelUrl(QStringLiteral("https://youtube.com.evil.com/@Foo")));
+        QVERIFY(!ChannelUtils::isAllowedChannelUrl(QStringLiteral("javascript:alert(1)")));
+        QVERIFY(ChannelUtils::isPlausibleChannelId(QStringLiteral("UC123")));
+        QVERIFY(!ChannelUtils::isPlausibleChannelId(QStringLiteral("UC123?x=1")));
+        QVERIFY(!ChannelUtils::isPlausibleChannelId(QStringLiteral("../etc")));
+        QVERIFY(ChannelUtils::isAllowedStreamUrl(
+            QStringLiteral("https://rr1---sn.googlevideo.com/videoplayback?n=1")));
+        QVERIFY(!ChannelUtils::isAllowedStreamUrl(QStringLiteral("file:///etc/passwd")));
+        QVERIFY(!ChannelUtils::isAllowedStreamUrl(QStringLiteral("javascript:alert(1)")));
     }
 
     void testDisallowedUrlsRejectedBeforeProcessStart() {
@@ -664,6 +814,41 @@ private slots:
         QCOMPARE(dl.savedPath(), QString());
         dl.cancel();
         QCOMPARE(dl.downloading(), false);
+    }
+
+    void testSearchPageQueryUsesSetting() {
+        // Regression guard: commit 356027b removed the SearchPage SpinBox but
+        // left routeQuery() referencing it, so every search threw a
+        // ReferenceError. QML isn't evaluated by the C++ tests, so check the
+        // source directly rather than rely on a silent runtime failure.
+        const QString path = QStringLiteral(PRIMOTUBE_SOURCE_DIR)
+                             + QStringLiteral("/qml/SearchPage.qml");
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text),
+                 qPrintable(QStringLiteral("Cannot read %1").arg(path)));
+        const QString src = QString::fromUtf8(file.readAll());
+        QVERIFY(!src.contains(QStringLiteral("countBox")));
+        QVERIFY(src.contains(QStringLiteral("searchBackend.search(q, settingsManager.maxResults)")));
+    }
+
+    void testDownloadArgvOrder() {
+        // Regression: the android fallback used to insert its options after
+        // "-o", so yt-dlp consumed "--extractor-args" as the output template.
+        const QStringList normal = DownloadBackend::buildArgs(
+            QStringLiteral("/tmp/out.mp4"), QStringLiteral("https://www.youtube.com/watch?v=x"), false);
+        QVERIFY(normal.contains(QStringLiteral("-o")));
+        QCOMPARE(normal.at(normal.indexOf(QStringLiteral("-o")) + 1), QStringLiteral("/tmp/out.mp4"));
+        QCOMPARE(normal.last(), QStringLiteral("https://www.youtube.com/watch?v=x"));
+        QVERIFY(!normal.contains(QStringLiteral("--extractor-args")));
+
+        const QStringList fallback = DownloadBackend::buildArgs(
+            QStringLiteral("/tmp/out.mp4"), QStringLiteral("https://www.youtube.com/watch?v=x"), true);
+        QCOMPARE(fallback.at(fallback.indexOf(QStringLiteral("--extractor-args")) + 1),
+                 QStringLiteral("youtube:player_client=android"));
+        const int outIdx = fallback.indexOf(QStringLiteral("-o"));
+        QVERIFY(outIdx > fallback.indexOf(QStringLiteral("--extractor-args")));
+        QCOMPARE(fallback.at(outIdx + 1), QStringLiteral("/tmp/out.mp4"));
+        QCOMPARE(fallback.last(), QStringLiteral("https://www.youtube.com/watch?v=x"));
     }
 
     void testImportCaps() {
@@ -990,6 +1175,21 @@ private slots:
         adapter.clearTrack();
         QVERIFY(!adapter.hasTrack());
         QCOMPARE(adapter.playbackStatus(), QString("Stopped"));
+    }
+
+    void testMprisStopClearsTrack() {
+        MpvController mpv;
+        MprisAdapter adapter(&mpv);
+        adapter.setCurrentTrack(QStringLiteral("vid"), QStringLiteral("Title"), QString(),
+                                QString(), QString(), 60.0, QString());
+        adapter.setEffectiveState(true, 10.0, 60.0, 0.5, false);
+        QCOMPARE(adapter.playbackStatus(), QString("Playing"));
+        QSignalSpy stopSpy(&adapter, &MprisAdapter::requestStop);
+        adapter.handleStop();
+        QCOMPARE(stopSpy.count(), 1);
+        QVERIFY(!adapter.hasTrack());
+        QCOMPARE(adapter.playbackStatus(), QString("Stopped"));
+        QCOMPARE(adapter.positionMicros(), 0LL);
     }
 
     void testQueueManager() {

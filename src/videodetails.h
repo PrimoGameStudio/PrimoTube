@@ -69,4 +69,8 @@ private:
     QString m_lastError;
     QString m_pendingUrl;
     bool m_hasPending = false;
+    // Incremented whenever a request is superseded or cancelled; a finished
+    // signal from an older generation must not publish its result.
+    int m_generation = 0;
+    int m_runningGeneration = 0;
 };

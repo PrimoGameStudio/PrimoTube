@@ -60,6 +60,7 @@ void DownloadBackend::download(const QString &videoIdOrUrl)
     m_lineBuf.clear();
     m_savedPath.clear();
     m_lastError.clear();
+    emit downloadError({});
     m_watchUrl = watchUrl;
     m_destTemplate = outputTemplate;
     m_phase = 0;
@@ -68,7 +69,8 @@ void DownloadBackend::download(const QString &videoIdOrUrl)
     startAttempt();
 }
 
-void DownloadBackend::startAttempt()
+QStringList DownloadBackend::buildArgs(const QString &outputTemplate, const QString &watchUrl,
+                                       bool androidFallback)
 {
     QStringList args{
         QStringLiteral("-f"), QStringLiteral("bv*+ba/b"),
@@ -79,19 +81,27 @@ void DownloadBackend::startAttempt()
         QStringLiteral("--no-warnings"),
         QStringLiteral("--restrict-filenames"),
         QStringLiteral("--socket-timeout"), QStringLiteral("20"),
-        QStringLiteral("-o"), m_destTemplate,
-        m_watchUrl,
     };
-    if (m_phase == 1) {
+    if (androidFallback) {
         // Fallback: the android client serves stable URLs but only basic
         // formats (often just 360p progressive). Partial .part files from
         // phase 0 are simply left behind; the new formats resume/restart
-        // under their own .part names.
-        args.insert(args.size() - 2, QStringLiteral("--extractor-args"));
-        args.insert(args.size() - 2, QStringLiteral("youtube:player_client=android"));
-        qWarning() << "DownloadBackend: retrying with android player client (reduced quality)";
+        // under their own .part names. These are global yt-dlp options and
+        // MUST precede -o: inserting at a computed tail index used to put
+        // them after -o, so the output template swallowed the flag.
+        args << QStringLiteral("--extractor-args")
+             << QStringLiteral("youtube:player_client=android");
     }
-    m_process->start(ChannelUtils::ytdlpExecutable(), args);
+    args << QStringLiteral("-o") << outputTemplate << watchUrl;
+    return args;
+}
+
+void DownloadBackend::startAttempt()
+{
+    if (m_phase == 1)
+        qWarning() << "DownloadBackend: retrying with android player client (reduced quality)";
+    m_process->start(ChannelUtils::ytdlpExecutable(),
+                     buildArgs(m_destTemplate, m_watchUrl, m_phase == 1));
 }
 
 bool DownloadBackend::isFatalError(const QString &output)
@@ -285,6 +295,7 @@ void DownloadBackend::onProcessError(QProcess::ProcessError error)
             m_hasPending = false;
             m_pendingUrl.clear();
             m_lastError.clear();
+            emit downloadError({});
             setDownloading(false);
             download(next);
             return;

@@ -130,6 +130,7 @@ void SearchBackend::search(const QString &query, int maxResults)
     m_fetchedCount = 0;
     m_model->clear();
     m_lastError.clear();
+    emit searchError({});
     setHasMore(false);
     setSearching(true);
     setStatusText(tr("Searching for \"%1\"…").arg(q));
@@ -241,6 +242,7 @@ void SearchBackend::onProcessFinished(int exitCode, QProcess::ExitStatus exitSta
 
     const QByteArray out = m_process->readAllStandardOutput();
     int count = 0;
+    int received = 0; // source items in the requested window, incl. skipped ones
     for (const QByteArray &line : out.split('\n')) {
         const QByteArray trimmed = line.trimmed();
         if (trimmed.isEmpty())
@@ -249,6 +251,7 @@ void SearchBackend::onProcessFinished(int exitCode, QProcess::ExitStatus exitSta
         const QJsonDocument doc = QJsonDocument::fromJson(trimmed, &err);
         if (err.error != QJsonParseError::NoError || !doc.isObject())
             continue;
+        ++received;
         const QJsonObject obj = doc.object();
 
         VideoItem item;
@@ -283,11 +286,13 @@ void SearchBackend::onProcessFinished(int exitCode, QProcess::ExitStatus exitSta
         ++count;
     }
 
-    m_fetchedCount += count;
+    // Advance by the source window, not by accepted items: a skipped entry
+    // would otherwise be re-requested on the next page and hasMore misjudged.
+    m_fetchedCount += received;
     // More pages exist only if we got a full window and haven't hit the cap.
     // A short window means the backend is exhausted.
     const int window = m_lastWindow > 0 ? m_lastWindow : kPageSize;
-    const bool more = (m_fetchedCount < kMaxTotal) && (count >= window) && (count > 0);
+    const bool more = (m_fetchedCount < kMaxTotal) && (received >= window) && (received > 0);
     setHasMore(more);
 
     if (!m_append && count == 0) {

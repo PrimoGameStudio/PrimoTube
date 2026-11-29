@@ -3,6 +3,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QObject>
+#include <QPointer>
 #include <QProcess>
 #include <QString>
 
@@ -54,5 +55,9 @@ private:
     bool m_updating = false;
     bool m_pendingCheck = false;
     bool m_pendingUpdate = false;
+    // A PyPI reply from a check started before an update must not overwrite
+    // the post-update result.
+    QPointer<QNetworkReply> m_activeReply;
+    int m_checkGeneration = 0;
     QString m_status;
 };

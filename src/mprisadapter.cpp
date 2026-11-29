@@ -346,8 +346,9 @@ void MprisAdapter::handlePlayPause()
 
 void MprisAdapter::handleStop()
 {
-    setPlaying(false);
-    setPosition(0.0, true);
+    // Stop clears the track (matching PlayerPage.stopPlayback()), otherwise
+    // the status stays "Paused" with stale metadata and CanSeek/CanPause true.
+    clearTrack();
     if (driveMpv())
         m_mpv->stop();
     else

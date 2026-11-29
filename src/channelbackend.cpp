@@ -84,6 +84,7 @@ void ChannelBackend::openChannel(const QString &channelIdOrUrlOrHandle)
     m_pendingLoadMore = false;
     m_model->clear();
     m_lastError.clear();
+    emit loadError({});
     setHasMore(false);
     setLoading(true);
     setStatusText(tr("Loading channel…"));
@@ -218,13 +219,17 @@ void ChannelBackend::onHeaderFinished(int exitCode, QProcess::ExitStatus exitSta
     QString chanUrl = first.value(QStringLiteral("channel_url")).toString();
     if (chanUrl.isEmpty())
         chanUrl = first.value(QStringLiteral("uploader_url")).toString();
-    if (!chanUrl.isEmpty() && chanUrl.startsWith(QStringLiteral("http"))) {
+    if (!chanUrl.isEmpty() && ChannelUtils::isAllowedChannelUrl(chanUrl)) {
         // Keep the handle form (/…/@name) when the user opened one;
-        // otherwise prefer the canonical URL from yt-dlp.
+        // otherwise prefer the canonical URL from yt-dlp. JSON from the
+        // extractor is untrusted: never let it replace m_channelUrl with an
+        // arbitrary host that later becomes a yt-dlp fetch target.
         const bool openedHandle = m_channelUrl.contains(QStringLiteral("/@"));
         if (!openedHandle)
             m_channelUrl = chanUrl;
     }
+    if (!ChannelUtils::isPlausibleChannelId(m_channelId))
+        m_channelId.clear();
     if (!m_channelId.isEmpty() && !m_channelUrl.contains(m_channelId)
         && !m_channelUrl.contains(QStringLiteral("/@")) && !m_channelUrl.contains(QStringLiteral("/c/"))
         && !m_channelUrl.contains(QStringLiteral("/user/")))
@@ -298,7 +303,7 @@ void ChannelBackend::onVideosFinished(int exitCode, QProcess::ExitStatus exitSta
     }
     const QByteArray out = m_videosProcess->readAllStandardOutput();
     // Note: m_model is cleared in openChannel(), so every videos page appends.
-    int count = 0;
+    int received = 0; // source items in the requested window, incl. skipped ones
     for (const QByteArray &line : out.split('\n')) {
         const QByteArray trimmed = line.trimmed();
         if (trimmed.isEmpty())
@@ -307,6 +312,7 @@ void ChannelBackend::onVideosFinished(int exitCode, QProcess::ExitStatus exitSta
         const QJsonDocument doc = QJsonDocument::fromJson(trimmed, &err);
         if (err.error != QJsonParseError::NoError || !doc.isObject())
             continue;
+        ++received;
         const QJsonObject obj = doc.object();
         VideoItem item;
         item.videoId = obj.value(QStringLiteral("id")).toString();
@@ -328,6 +334,10 @@ void ChannelBackend::onVideosFinished(int exitCode, QProcess::ExitStatus exitSta
         item.channelUrl = obj.value(QStringLiteral("channel_url")).toString();
         if (item.channelUrl.isEmpty())
             item.channelUrl = obj.value(QStringLiteral("uploader_url")).toString();
+        if (!item.channelUrl.isEmpty() && !ChannelUtils::isAllowedChannelUrl(item.channelUrl))
+            item.channelUrl.clear();
+        if (!ChannelUtils::isPlausibleChannelId(item.channelId))
+            item.channelId.clear();
         if (item.channelUrl.isEmpty() && !item.channelId.isEmpty())
             item.channelUrl = QStringLiteral("https://www.youtube.com/channel/%1").arg(item.channelId);
         if (item.channelUrl.isEmpty())
@@ -353,14 +363,13 @@ void ChannelBackend::onVideosFinished(int exitCode, QProcess::ExitStatus exitSta
         if (item.videoId.isEmpty() || item.title.isEmpty())
             continue;
         m_model->addVideo(item);
-        ++count;
     }
     // The header fetch consumed playlist entry #1 as metadata only; the
     // first videos page re-fetches 1..10 (one redundant entry over the
     // network, but the model itself holds no duplicates since the header
     // entry is never inserted).
-    m_fetchedCount += count;
-    const bool more = (m_fetchedCount < kMaxTotal) && (count > 0);
+    m_fetchedCount += received;
+    const bool more = (m_fetchedCount < kMaxTotal) && (received > 0);
     setHasMore(more);
     if (m_fetchedCount == 0) {
         setStatusText(tr("No uploads found for this channel."));

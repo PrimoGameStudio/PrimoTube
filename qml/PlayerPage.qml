@@ -131,6 +131,10 @@ Page {
     }
 
     function retryMpv() {
+        // Without a renderable mpv surface this would start a second,
+        // hidden player alongside the compat one (double audio, MPRIS drift).
+        if (!mpvVideo.supported || settingsManager.forceFallbackPlayer)
+            return
         page.errorText = ""
         page.showDetails = false
         page.mpvFailed = false
@@ -153,6 +157,10 @@ Page {
     function switchPlayerBackend() {
         if (page.videoId.length === 0)
             return
+        // A closed player still has its last videoId, but must not start
+        // playing (audibly, and in MPRIS) inside a hidden window.
+        if (!page.playerWindow || !page.playerWindow.visible)
+            return
         page.errorText = ""
         if (settingsManager.forceFallbackPlayer) {
             // libmpv -> built-in player.
@@ -174,10 +182,13 @@ Page {
                 mpvController.load(page.videoWatchUrl.length > 0 ? page.videoWatchUrl : page.videoId)
             } else {
                 // No usable mpv rendering (non-OpenGL RHI): stay on the
-                // built-in player and say why.
+                // built-in player and actually restart it — the resolver and
+                // player were stopped above, so without this there is silence.
+                page.mpvFailed = true
                 page.noticeText = qsTr("mpv rendering unavailable — using fallback player")
                 page.pokeBars()
                 noticeTimer.restart()
+                playbackResolver.resolve(page.videoId)
             }
         }
         page.pushMprisState()
@@ -191,6 +202,31 @@ Page {
         if (mpvController.lastError.length > 0)
             return mpvController.lastError
         return ""
+    }
+
+    // Descriptions arrive as plain text; make YouTube links actually
+    // clickable instead of leaving an onLinkActivated handler with no links.
+    function linkifyDescription(text) {
+        var escaped = String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        var re = /(https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\/[^\s<]+)/g
+        return escaped.replace(re, function(url) {
+            return '<a href="' + url + '">' + url + '</a>'
+        })
+    }
+
+    function handleDetailLink(link) {
+        if (!link || link.length === 0)
+            return
+        if (link.indexOf("watch?") >= 0 || link.indexOf("youtu.be/") >= 0) {
+            if (!clipboardHelper.isAllowedPlaybackTarget(link))
+                return
+            var win = page.playerWindow
+            var main = win && win.mainWindow
+            if (main && main.forwardPlayRequested)
+                main.forwardPlayRequested(link, "", "", "", "", link, "", 0, "", "")
+        } else if (channelBackend.isChannelUrl(link)) {
+            page.channelClicked("", link, "")
+        }
     }
 
     function trackIdFromLabel(label) {
@@ -382,7 +418,9 @@ Page {
         onActivated: page.toggleFullscreen()
     }
     Shortcut {
-        sequence: Qt.Key_Escape
+        // A key code is not a key sequence: Qt.Key_Escape as an int was read
+        // as an invalid StandardKey, so this shortcut never fired.
+        sequence: "Esc"
         context: Qt.WindowShortcut
         onActivated: {
             if (shortcutsPopup.opened)
@@ -405,11 +443,13 @@ Page {
         // Covers buttons, sliders, text inputs, combo/spin boxes, and
         // toggle controls whose Space activation would otherwise also toggle
         // playback.
-        return item instanceof Button || item instanceof Slider
+        // AbstractButton covers Button, ItemDelegate, ToolButton etc. With
+        // focused queue rows, Space would otherwise both activate the row and
+        // toggle play/pause.
+        return item instanceof AbstractButton || item instanceof Slider
             || item instanceof TextField || item instanceof TextArea
             || item instanceof ComboBox || item instanceof SpinBox
-            || item instanceof CheckBox || item instanceof Switch
-            || item instanceof RadioButton
+            || item instanceof Switch
     }
     Shortcut {
         sequence: "Space"
@@ -583,6 +623,7 @@ Page {
                         text: qsTr("Retry mpv")
                         visible: page.videoId.length > 0 && page.mpvFailed
                                 && !settingsManager.forceFallbackPlayer
+                                && mpvVideo.supported
                         onClicked: page.retryMpv()
                     }
                     Button {
@@ -1078,21 +1119,6 @@ Page {
                             opacity: 0.7
                             font.pixelSize: 12
                             wrapMode: Text.WordWrap
-                            onLinkActivated: function(link) {
-                                if (!link || link.length === 0)
-                                    return
-                                if (link.indexOf("watch?") >= 0 || link.indexOf("youtu.be/") >= 0) {
-                                    if (!clipboardHelper.isAllowedPlaybackTarget(link))
-                                        return
-                                    var win = page.playerWindow
-                                    var main = win && win.mainWindow
-                                    if (main && main.forwardPlayRequested)
-                                        main.forwardPlayRequested(link, "", "", "", "", link, "", 0, "", "")
-                                } else if (link.indexOf("youtube.com/") >= 0) {
-                                    // ChannelBackend re-validates the host/path.
-                                    page.channelClicked("", link, "")
-                                }
-                            }
                         }
                         Label {
                             Layout.fillWidth: true
@@ -1105,10 +1131,17 @@ Page {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: videoDetails.description.length > 0 ? videoDetails.description : (page.videoDescription.length > 0 ? page.videoDescription : qsTr("No description available."))
+                            textFormat: Text.RichText
+                            text: {
+                                var desc = videoDetails.description.length > 0 ? videoDetails.description
+                                          : (page.videoDescription.length > 0 ? page.videoDescription
+                                                                              : qsTr("No description available."))
+                                return page.linkifyDescription(desc)
+                            }
                             color: effectiveTheme.isDark ? "#dddddd" : "#666666"
                             font.pixelSize: 12
                             wrapMode: Text.WordWrap
+                            onLinkActivated: function(link) { page.handleDetailLink(link) }
                         }
                     }
                 }
@@ -1300,10 +1333,17 @@ Page {
     Connections {
         target: mpvController
         function onErrorOccurred(message) {
-            if (page.effectiveMpv && !page.mpvFailed)
+            if (settingsManager.forceFallbackPlayer)
+                return // mpv is not the active playback path
+            if (!page.mpvFailed) {
                 page.fallbackToCompat(qsTr("mpv failed — trying compat player…"))
-            else if (page.effectiveMpv)
-                page.errorText = qsTr("Playback error: %1").arg(message)
+                return
+            }
+            // Already on compat: surface late mpv errors without clobbering
+            // the compat player's own errorText or restarting playback.
+            page.noticeText = qsTr("mpv error: %1").arg(message)
+            page.pokeBars()
+            noticeTimer.restart()
         }
         function onPlayingChanged() {
             if (page.effectiveMpv && mpvController.playing)

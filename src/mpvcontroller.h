@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -33,6 +35,18 @@ public:
 
     // Maps "Auto"/"720p"/"1080p"/"4K" to an mpv ytdl-format string.
     static QString ytdlFormatForCap(const QString &cap);
+
+    // A buffering spinner is only meaningful while a file session is active.
+    // mpv's "core-idle" is deliberately *not* an input: it means no file is
+    // loaded (e.g. just after stop()), which is the opposite of loading.
+    static bool shouldShowLoading(bool sessionActive, bool buffering);
+    // mpv attaches a playlist_entry_id to START_FILE/END_FILE. Events from a
+    // superseded load (or arriving before the new START_FILE) must not tear
+    // down the new session. -1 means no entry id is known yet.
+    static bool shouldIgnoreEndFile(int64_t currentEntryId, int64_t eventEntryId);
+    // FILE_LOADED must honour the cached pause state: mpv doesn't emit a new
+    // "pause" property change if the value didn't change during the load.
+    static bool shouldPlayOnFileLoaded(bool paused);
 
     bool available() const { return m_mpv != nullptr; }
     mpv_handle *handle() const { return m_mpv; }
@@ -99,6 +113,7 @@ private:
     void observeProperties();
     void parseTrackList(const struct mpv_node &node);
     void updateLoadingFromStallFlags();
+    void failLoading(const char *what, int err);
     static void wakeupCallback(void *ctx);
 
     mpv_handle *m_mpv = nullptr;
@@ -118,5 +133,14 @@ private:
     bool m_loading = false;
     bool m_eofEmitted = false;
     bool m_cacheStalled = false;
-    bool m_coreIdleStalled = false;
+    // True from load()/START_FILE until stop()/END_FILE. Gates the buffering
+    // spinner so property events delivered during teardown can't restart it.
+    bool m_sessionActive = false;
+    // Playlist entry id of the active START_FILE; -1 until one arrives. Used
+    // to discard END_FILE/eof events belonging to a superseded load.
+    int64_t m_currentEntryId = -1;
+    // Unique tag for the outstanding loadfile command. 0 means none pending;
+    // replies from superseded loads are ignored.
+    uint64_t m_loadRequestId = 0;
+    uint64_t m_pendingLoadReply = 0;
 };

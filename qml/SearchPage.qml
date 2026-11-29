@@ -34,7 +34,7 @@ Page {
             page.channelClicked("", q, q)
         } else {
             tabBar.currentIndex = 1
-            searchBackend.search(q, countBox.value)
+            searchBackend.search(q, settingsManager.maxResults)
         }
     }
 

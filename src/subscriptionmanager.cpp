@@ -50,9 +50,10 @@ void SubscriptionManager::subscribe(const QString &channelId, const QString &tit
                                     const QString &handle, const QString &url,
                                     const QString &avatarUrl)
 {
+    const bool hadTitle = !title.trimmed().isEmpty();
     ChannelItem item;
     item.channelId = channelId.trimmed().left(128);
-    item.title = title.left(500);
+    item.title = title.trimmed().left(500);
     item.handle = handle.trimmed().left(128);
     item.url = url.trimmed().left(2048);
     item.avatarUrl = avatarUrl.trimmed().left(2048);
@@ -72,7 +73,20 @@ void SubscriptionManager::subscribe(const QString &channelId, const QString &tit
         const bool sameUrl = !item.url.isEmpty() && !cur.url.isEmpty()
             && cur.url.compare(item.url, Qt::CaseInsensitive) == 0;
         if (sameId || sameHandle || sameUrl) {
-            m_items[i] = item;
+            // Merge instead of replacing: a light-weight re-subscribe (e.g.
+            // from a video page) must not erase a known handle/URL/avatar.
+            ChannelItem merged = cur;
+            if (hadTitle)
+                merged.title = item.title;
+            if (!item.channelId.isEmpty())
+                merged.channelId = item.channelId;
+            if (!item.handle.isEmpty())
+                merged.handle = item.handle;
+            if (!item.url.isEmpty())
+                merged.url = item.url;
+            if (!item.avatarUrl.isEmpty())
+                merged.avatarUrl = item.avatarUrl;
+            m_items[i] = merged;
             const QModelIndex idx = index(i, 0);
             emit dataChanged(idx, idx);
             emit countChanged();
@@ -173,7 +187,9 @@ void SubscriptionManager::load()
 {
     QByteArray json = DurableJson::read(QStringLiteral("subscriptions"), kMaxImportBytes);
     bool migrating = false;
-    if (json.isEmpty()) {
+    // Only migrate when no store file exists at all; never overwrite a
+    // present-but-unreadable store with stale legacy data.
+    if (json.isEmpty() && !DurableJson::exists(QStringLiteral("subscriptions"))) {
         json = DurableJson::legacyValue(QStringLiteral("subscriptionsList"));
         migrating = !json.isEmpty();
     }
@@ -215,8 +231,10 @@ void SubscriptionManager::load()
             m_items.append(item);
     }
     emit countChanged();
-    if (migrating)
-        save(); // one-time move off the shared QSettings store
+    if (migrating) {
+        save();
+        DurableJson::clearLegacyValue(QStringLiteral("subscriptionsList"));
+    }
 }
 
 void SubscriptionManager::save() const

@@ -46,6 +46,10 @@ private slots:
 private:
     void setResolving(bool value);
     void setStatusText(const QString &text);
+    // Drains a request queued while a process was running. Called from both
+    // finished() and FailedToStart (Qt does not emit finished() on startup
+    // failure, so draining only in finished() strands the queued request).
+    bool startPendingIfAny();
     void startStage();
     void fail(const QString &message, const QString &rawStderr);
 

@@ -29,6 +29,7 @@ void YtdlpUpdater::checkForUpdates()
         m_versionProc->kill();
         return;
     }
+    ++m_checkGeneration; // invalidate any in-flight PyPI reply
     m_checking = true;
     m_updateAvailable = false;
     m_latest.clear();
@@ -45,6 +46,9 @@ void YtdlpUpdater::updateYtdlp()
         m_updateProc->kill();
         return;
     }
+    // Any PyPI reply from a check that started before this update is stale.
+    ++m_checkGeneration;
+    m_activeReply.clear();
     m_updating = true;
     setStatus(tr("Updating yt-dlp…"));
     m_updateProc->start(ChannelUtils::ytdlpExecutable(), {QStringLiteral("-U")});
@@ -71,8 +75,15 @@ int YtdlpUpdater::compareVersions(const QString &a, const QString &b)
             return va < vb ? -1 : 1;
         const QString ra = ma.hasMatch() ? ma.captured(2) : sa;
         const QString rb = mb.hasMatch() ? mb.captured(2) : sb;
-        if (ra != rb)
+        if (ra != rb) {
+            // A suffixed build of a date (e.g. "-nightly") precedes the
+            // stable release of that same date.
+            if (ra.isEmpty())
+                return 1;
+            if (rb.isEmpty())
+                return -1;
             return ra < rb ? -1 : 1;
+        }
     }
     return 0;
 }
@@ -94,14 +105,16 @@ void YtdlpUpdater::onVersionFinished(int exitCode, QProcess::ExitStatus exitStat
     QNetworkRequest req(QUrl(QStringLiteral("https://pypi.org/pypi/yt-dlp/json")));
     req.setTransferTimeout(8000);
     QNetworkReply *reply = m_nam.get(req);
+    m_activeReply = reply;
     connect(reply, &QNetworkReply::finished, this, &YtdlpUpdater::onPypiFinished);
 }
 
 void YtdlpUpdater::onPypiFinished()
 {
     auto *reply = qobject_cast<QNetworkReply *>(sender());
-    if (!reply)
-        return;
+    if (!reply || reply != m_activeReply)
+        return; // superseded by a newer check or an update
+    m_activeReply.clear();
     reply->deleteLater();
     if (reply->error() == QNetworkReply::NoError) {
         QJsonParseError parseError{};
@@ -136,6 +149,9 @@ void YtdlpUpdater::onUpdateFinished(int exitCode, QProcess::ExitStatus exitStatu
     }
     m_updating = false;
     if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+        // A pre-update check may still own m_checking; release it so the
+        // post-update version check actually runs.
+        m_checking = false;
         setStatus(tr("yt-dlp updated. Checking version…"));
         emit statusChanged();
         checkForUpdates();
@@ -162,6 +178,13 @@ void YtdlpUpdater::onVersionError(QProcess::ProcessError error)
 {
     if (error != QProcess::FailedToStart)
         return;
+    // FailedToStart has no finished() signal: drain the queued check here.
+    if (m_pendingCheck) {
+        m_pendingCheck = false;
+        m_checking = false;
+        checkForUpdates();
+        return;
+    }
     m_current.clear();
     m_checking = false;
     m_updateAvailable = false;
@@ -172,6 +195,12 @@ void YtdlpUpdater::onUpdateError(QProcess::ProcessError error)
 {
     if (error != QProcess::FailedToStart)
         return;
+    if (m_pendingUpdate) {
+        m_pendingUpdate = false;
+        m_updating = false;
+        updateYtdlp();
+        return;
+    }
     m_updating = false;
     setStatus(tr("Could not start yt-dlp. Is it installed and in PATH?"));
 }

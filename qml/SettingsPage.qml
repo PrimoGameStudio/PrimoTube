@@ -49,6 +49,7 @@ Page {
 
     function startImport(idx) {
         pendingImport = idx
+        importError = "" // don't leave a previous failure message visible
         importDialog.open()
     }
 

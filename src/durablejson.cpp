@@ -3,6 +3,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
@@ -32,6 +33,11 @@ QByteArray read(const QString &name, int maxBytes)
     if (file.size() > maxBytes)
         return {};
     return file.readAll();
+}
+
+bool exists(const QString &name)
+{
+    return QFileInfo::exists(filePath(name));
 }
 
 bool write(const QString &name, const QByteArray &bytes, QString *error)
@@ -65,6 +71,15 @@ QByteArray legacyValue(const QString &key)
 {
     QSettings settings;
     return settings.value(key).toString().toUtf8();
+}
+
+void clearLegacyValue(const QString &key)
+{
+    QSettings settings;
+    if (!settings.contains(key))
+        return;
+    settings.remove(key);
+    settings.sync();
 }
 
 } // namespace DurableJson

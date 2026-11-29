@@ -23,6 +23,11 @@ public:
     QString lastError() const { return m_lastError; }
     QString savedPath() const { return m_savedPath; }
 
+    // Builds the yt-dlp argv. Exposed as a static so tests can assert the
+    // exact ordering (the android fallback used to insert after "-o").
+    static QStringList buildArgs(const QString &outputTemplate, const QString &watchUrl,
+                                 bool androidFallback);
+
     Q_INVOKABLE void download(const QString &videoIdOrUrl);
     Q_INVOKABLE void cancel();
 

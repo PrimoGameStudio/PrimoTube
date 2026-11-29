@@ -133,13 +133,15 @@ void QueueManager::removeAt(int index)
 
     if (m_items.isEmpty()) {
         m_currentIndex = -1;
+        m_playCurrentOnAdvance = false;
         emit currentIndexChanged();
     } else if (m_currentIndex == index) {
-        // Removed the current item: stay at the same position (now the next
-        // item), clamping to the end. Index value may be unchanged but the
-        // current item changed, so always notify.
+        // Removed the current item: stay at the same position (now the next,
+        // unplayed item). advance() must play that item, not currentIndex+1,
+        // otherwise the next video is silently skipped when this one ends.
         if (m_currentIndex >= m_items.size())
             m_currentIndex = m_items.size() - 1;
+        m_playCurrentOnAdvance = true;
         emit currentIndexChanged();
     } else if (m_currentIndex > index) {
         m_currentIndex = qMax(0, m_currentIndex - 1);
@@ -155,6 +157,7 @@ void QueueManager::clear()
     beginResetModel();
     m_items.clear();
     m_currentIndex = -1;
+    m_playCurrentOnAdvance = false;
     endResetModel();
     emit currentIndexChanged();
     emit queueChanged();
@@ -174,7 +177,11 @@ int QueueManager::indexOfVideo(const QString &videoId) const
 
 void QueueManager::setCurrentIndex(int index)
 {
-    if (index < -1 || index >= m_items.size() || index == m_currentIndex)
+    if (index < -1 || index >= m_items.size())
+        return;
+    // An explicit selection overrides a pending "play current on advance".
+    m_playCurrentOnAdvance = false;
+    if (index == m_currentIndex)
         return;
     m_currentIndex = index;
     emit currentIndexChanged();
@@ -184,6 +191,7 @@ void QueueManager::playIndex(int index)
 {
     if (index < 0 || index >= m_items.size())
         return;
+    m_playCurrentOnAdvance = false;
     setCurrentIndex(index);
     const VideoItem &item = m_items.at(index);
     emit itemRequested(item.videoId, item.title, item.channel, item.channelId, item.channelUrl,
@@ -194,7 +202,15 @@ bool QueueManager::advance()
 {
     if (m_items.isEmpty())
         return false;
-    const int nextIdx = (m_currentIndex >= 0 && m_currentIndex < m_items.size()) ? m_currentIndex + 1 : 0;
+    int nextIdx;
+    if (m_playCurrentOnAdvance) {
+        // The playing item was removed; the item that shifted into its slot
+        // has not been played yet.
+        m_playCurrentOnAdvance = false;
+        nextIdx = (m_currentIndex >= 0 && m_currentIndex < m_items.size()) ? m_currentIndex : 0;
+    } else {
+        nextIdx = (m_currentIndex >= 0 && m_currentIndex < m_items.size()) ? m_currentIndex + 1 : 0;
+    }
     if (nextIdx >= m_items.size())
         return false;
     playIndex(nextIdx);

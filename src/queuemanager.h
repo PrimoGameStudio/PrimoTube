@@ -79,6 +79,9 @@ private:
 
     QVector<VideoItem> m_items;
     int m_currentIndex = -1;
+    // Removing the currently playing item leaves the cursor on the next,
+    // unplayed item. advance() must play that item rather than skipping it.
+    bool m_playCurrentOnAdvance = false;
 
     static constexpr int kMaxQueue = 200;
     bool isFull() const { return m_items.size() >= kMaxQueue; }

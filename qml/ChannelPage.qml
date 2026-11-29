@@ -98,12 +98,20 @@ Page {
                 elide: Text.ElideRight
             }
             ToolButton {
+                id: subButton
                 palette.buttonText: effectiveTheme.textColor
                 // count is a NOTIFY property: referencing it forces the
                 // contains() call to re-evaluate after subscribe/unsubscribe.
                 property int subVersion: subscriptionsModel.count
+                // A re-subscribe can replace an entry without changing count.
+                property int subDataVersion: 0
+                Connections {
+                    target: subscriptionsModel
+                    function onDataChanged() { subButton.subDataVersion++ }
+                }
                 text: {
                     subVersion // track dependency
+                    subDataVersion
                     var key = page.subscriptionKey()
                     if (key.length > 0 && subscriptionsModel.contains(key))
                         return qsTr("★ Subscribed")

@@ -136,6 +136,32 @@ bool isAllowedVideoUrl(const QString &idOrUrl)
     return isYouTubeHost(url.host());
 }
 
+bool isAllowedChannelUrl(const QString &url)
+{
+    const QUrl parsed(url.trimmed());
+    if (!parsed.isValid())
+        return false;
+    const QString scheme = parsed.scheme().toLower();
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
+        return false;
+    return isYouTubeHost(parsed.host());
+}
+
+bool isPlausibleChannelId(const QString &id)
+{
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9_-]{2,128}$"));
+    return re.match(id.trimmed()).hasMatch();
+}
+
+bool isAllowedStreamUrl(const QString &url)
+{
+    const QUrl parsed(url.trimmed());
+    if (!parsed.isValid() || parsed.host().isEmpty())
+        return false;
+    const QString scheme = parsed.scheme().toLower();
+    return scheme == QLatin1String("http") || scheme == QLatin1String("https");
+}
+
 QString cleanChannelName(const QString &url, const QString &handle)
 {
     if (!handle.isEmpty())
@@ -159,7 +185,9 @@ QString pickBestThumbnail(const QJsonObject &obj)
         const QJsonObject t = v.toObject();
         const QString url = t.value(QStringLiteral("url")).toString();
         const int w = t.value(QStringLiteral("width")).toInt(0);
-        if (!url.isEmpty() && w >= bestWidth) {
+        // Thumbnails are bound straight to QML Image: reject file:// and
+        // other schemes coming from untrusted extractor JSON.
+        if (isAllowedStreamUrl(url) && w >= bestWidth) {
             bestWidth = w;
             best = url;
         }

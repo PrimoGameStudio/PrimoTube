@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QtLogging>
 
 #include "durablejson.h"
@@ -106,8 +107,9 @@ void HistoryManager::addItem(const QString &videoId, const QString &title, const
 
 void HistoryManager::removeItem(const QString &videoId)
 {
+    const QString id = videoId.trimmed();
     for (int i = 0; i < m_items.size(); ++i) {
-        if (m_items[i].videoId == videoId) {
+        if (m_items[i].videoId == id) {
             beginRemoveRows(QModelIndex(), i, i);
             m_items.removeAt(i);
             endRemoveRows();
@@ -131,8 +133,9 @@ void HistoryManager::clear()
 
 bool HistoryManager::contains(const QString &videoId) const
 {
+    const QString id = videoId.trimmed();
     for (const auto &item : m_items) {
-        if (item.videoId == videoId)
+        if (item.videoId == id)
             return true;
     }
     return false;
@@ -144,7 +147,9 @@ void HistoryManager::load()
     const QString legacyKey = m_isFavorites ? QStringLiteral("favoritesList") : QStringLiteral("historyList");
     QByteArray json = DurableJson::read(name, kMaxImportBytes);
     bool migrating = false;
-    if (json.isEmpty()) {
+    // Only migrate when there is no store at all. A present but unreadable or
+    // oversized file must not be replaced with stale legacy data.
+    if (json.isEmpty() && !DurableJson::exists(name)) {
         json = DurableJson::legacyValue(legacyKey);
         migrating = !json.isEmpty();
     }
@@ -160,6 +165,7 @@ void HistoryManager::load()
 
     const int cap = m_isFavorites ? kMaxFavorites : kMaxHistory;
     m_items.clear();
+    QSet<QString> seen;
     const QJsonArray arr = doc.array();
     for (const auto &v : arr) {
         if (m_items.size() >= cap)
@@ -167,8 +173,9 @@ void HistoryManager::load()
         const QJsonObject obj = v.toObject();
         VideoItem item;
         item.videoId = obj.value(QStringLiteral("videoId")).toString().trimmed();
-        if (item.videoId.isEmpty() || item.videoId.size() > 128)
+        if (item.videoId.isEmpty() || item.videoId.size() > 128 || seen.contains(item.videoId))
             continue;
+        seen.insert(item.videoId);
         item.title = obj.value(QStringLiteral("title")).toString().left(500);
         item.channel = obj.value(QStringLiteral("channel")).toString().left(500);
         item.thumbnail = obj.value(QStringLiteral("thumbnail")).toString().left(2048);
@@ -181,8 +188,12 @@ void HistoryManager::load()
         m_items.append(item);
     }
     emit countChanged();
-    if (migrating)
-        save(); // one-time move off the shared QSettings store
+    if (migrating) {
+        // One-time move off the shared QSettings store. Drop the old key too,
+        // otherwise deleting the JSON file later resurrects stale history.
+        save();
+        DurableJson::clearLegacyValue(legacyKey);
+    }
 }
 
 void HistoryManager::save() const
@@ -241,14 +252,16 @@ bool HistoryManager::importJson(const QString &jsonStr)
     // malformed import must never wipe existing history or favorites.
     const int cap = m_isFavorites ? kMaxFavorites : kMaxHistory;
     QVector<VideoItem> staged;
+    QSet<QString> seen;
     for (const auto &v : doc.array()) {
         if (staged.size() >= cap)
             break;
         const QJsonObject obj = v.toObject();
         VideoItem item;
         item.videoId = obj.value(QStringLiteral("videoId")).toString().trimmed();
-        if (item.videoId.isEmpty() || item.videoId.size() > 128)
+        if (item.videoId.isEmpty() || item.videoId.size() > 128 || seen.contains(item.videoId))
             continue;
+        seen.insert(item.videoId);
         item.title = obj.value(QStringLiteral("title")).toString().left(500);
         item.channel = obj.value(QStringLiteral("channel")).toString().left(500);
         item.thumbnail = obj.value(QStringLiteral("thumbnail")).toString().left(2048);

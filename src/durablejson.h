@@ -17,6 +17,11 @@ QString filePath(const QString &name);
 // unreadable, or larger than maxBytes.
 QByteArray read(const QString &name, int maxBytes);
 
+// True when the store file exists. Used to distinguish "no store yet" (which
+// may need legacy migration) from a present-but-empty/oversized/corrupt file
+// (which must never be overwritten with stale legacy data).
+bool exists(const QString &name);
+
 // Atomically writes bytes via QSaveFile with owner-only permissions.
 // Returns false and fills `error` on failure.
 bool write(const QString &name, const QByteArray &bytes, QString *error = nullptr);
@@ -24,5 +29,9 @@ bool write(const QString &name, const QByteArray &bytes, QString *error = nullpt
 // One-time migration: reads a legacy QSettings value from the old
 // PrimoTube.conf store. Returns an empty array when it is absent.
 QByteArray legacyValue(const QString &key);
+
+// Removes the legacy key after a successful migration so it cannot
+// resurrect old data if the JSON store is later deleted or corrupted.
+void clearLegacyValue(const QString &key);
 
 } // namespace DurableJson

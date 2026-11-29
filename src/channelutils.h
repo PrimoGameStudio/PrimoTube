@@ -29,6 +29,15 @@ bool isAllowedPlaybackTarget(const QString &target);
 // youtube.com.evil.com and evil.com/?youtube.com which substring
 // matching would wrongly allow.
 bool isYouTubeHost(const QString &host);
+// True only for an http(s) URL on a YouTube host. yt-dlp JSON is untrusted:
+// channel_url/uploader_url fields must pass this before being used as the
+// next fetch target or stored as a subscription key.
+bool isAllowedChannelUrl(const QString &url);
+// Conservative channel-id check for ids interpolated into YouTube URLs.
+bool isPlausibleChannelId(const QString &id);
+// Resolved stream URLs live on Google's CDN, not on a YouTube host, but they
+// must still be http(s) with a host before being handed to a media player.
+bool isAllowedStreamUrl(const QString &url);
 
 QString cleanChannelName(const QString &url, const QString &handle);
 QString pickBestThumbnail(const QJsonObject &obj);

@@ -21,6 +21,9 @@ void VideoDetails::fetch(const QString &videoIdOrUrl)
     if (id.isEmpty())
         return;
     if (!ChannelUtils::isAllowedVideoUrl(id)) {
+        ++m_generation; // invalidate any in-flight fetch before reporting
+        m_hasPending = false;
+        m_pendingUrl.clear();
         m_lastError = tr("Only YouTube video links are supported.");
         emit loadError(m_lastError);
         return;
@@ -29,11 +32,14 @@ void VideoDetails::fetch(const QString &videoIdOrUrl)
         ? id
         : QStringLiteral("https://www.youtube.com/watch?v=%1").arg(id);
     if (m_process->state() != QProcess::NotRunning) {
+        // The running process is about to be killed: its result is stale.
+        ++m_generation;
         m_pendingUrl = url;
         m_hasPending = true;
         m_process->kill();
         return;
     }
+    m_runningGeneration = ++m_generation;
     m_cancelled = false;
     m_pendingUrl.clear();
     m_hasPending = false;
@@ -52,8 +58,10 @@ void VideoDetails::fetch(const QString &videoIdOrUrl)
 
 void VideoDetails::cancel()
 {
+    ++m_generation;
     m_cancelled = true;
     m_hasPending = false;
+    m_pendingUrl.clear();
     setLoading(false);
     if (m_process->state() != QProcess::NotRunning)
         m_process->kill();
@@ -61,6 +69,7 @@ void VideoDetails::cancel()
 
 void VideoDetails::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
+    const bool stale = (m_runningGeneration != m_generation);
     if (m_hasPending) {
         m_hasPending = false;
         const QString next = m_pendingUrl;
@@ -68,6 +77,8 @@ void VideoDetails::onProcessFinished(int exitCode, QProcess::ExitStatus exitStat
         fetch(next);
         return;
     }
+    if (stale)
+        return; // result from a killed/superseded process
     setLoading(false);
     if (m_cancelled) {
         m_cancelled = false;

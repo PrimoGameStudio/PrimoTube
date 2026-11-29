@@ -37,6 +37,7 @@ void PlaybackResolver::resolve(const QString &videoIdOrUrl)
     m_attempt = 0;
     m_streamUrl.clear();
     m_lastError.clear();
+    emit resolveError({});
     if (!m_rawError.isEmpty()) {
         m_rawError.clear();
         emit rawErrorChanged();
@@ -56,25 +57,32 @@ void PlaybackResolver::cancel()
         m_process->kill();
 }
 
+bool PlaybackResolver::startPendingIfAny()
+{
+    if (!m_hasPending)
+        return false;
+    m_hasPending = false;
+    m_watchUrl = m_pendingUrl;
+    m_pendingUrl.clear();
+    m_cancelled = false;
+    m_stage = 0;
+    m_attempt = 0;
+    m_streamUrl.clear();
+    m_lastError.clear();
+    emit resolveError({});
+    if (!m_rawError.isEmpty()) {
+        m_rawError.clear();
+        emit rawErrorChanged();
+    }
+    setResolving(true);
+    startStage();
+    return true;
+}
+
 void PlaybackResolver::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
-    if (m_hasPending) {
-        m_hasPending = false;
-        m_watchUrl = m_pendingUrl;
-        m_pendingUrl.clear();
-        m_cancelled = false;
-        m_stage = 0;
-        m_attempt = 0;
-        m_streamUrl.clear();
-        m_lastError.clear();
-        if (!m_rawError.isEmpty()) {
-            m_rawError.clear();
-            emit rawErrorChanged();
-        }
-        setResolving(true);
-        startStage();
+    if (startPendingIfAny())
         return;
-    }
     if (m_cancelled) {
         m_cancelled = false;
         return;
@@ -93,9 +101,16 @@ void PlaybackResolver::onProcessFinished(int exitCode, QProcess::ExitStatus exit
 
     // Exactly one URL = a playable single-file stream.
     if (exitCode == 0 && lines.size() == 1) {
+        const QString candidate = lines.constFirst();
+        // yt-dlp auto-updates and its stdout is input to the media player:
+        // never hand file://, javascript: or other schemes to Qt Multimedia.
+        if (!ChannelUtils::isAllowedStreamUrl(candidate)) {
+            fail(tr("The resolved stream URL is not a supported http(s) link."), stderrText);
+            return;
+        }
         setResolving(false);
         setStatusText({});
-        m_streamUrl = lines.constFirst();
+        m_streamUrl = candidate;
         emit resolved(m_streamUrl);
         return;
     }
@@ -138,10 +153,14 @@ void PlaybackResolver::onProcessFinished(int exitCode, QProcess::ExitStatus exit
 void PlaybackResolver::onProcessError(QProcess::ProcessError error)
 {
     Q_UNUSED(error)
-    if (m_process->error() == QProcess::FailedToStart) {
-        m_cancelled = false;
-        fail(tr("Could not start yt-dlp. Is it installed and in PATH?"), {});
-    }
+    if (m_process->error() != QProcess::FailedToStart)
+        return;
+    // Qt does not emit finished() when start() fails, so a queued request
+    // would otherwise never be started.
+    if (startPendingIfAny())
+        return;
+    m_cancelled = false;
+    fail(tr("Could not start yt-dlp. Is it installed and in PATH?"), {});
 }
 
 void PlaybackResolver::setResolving(bool value)
