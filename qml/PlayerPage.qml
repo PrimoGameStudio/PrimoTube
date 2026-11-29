@@ -271,8 +271,18 @@ Page {
         }
         return 2 // 1×
     }
+    // Two speed comboboxes exist (mpv options row + fallback transport bar).
+    // Both follow the persisted setting; never overwrite an open popup.
+    function refreshSpeedBoxes() {
+        var idx = page.speedIndex()
+        if (speedBox && !speedBox.popup.visible)
+            speedBox.currentIndex = idx
+        if (mpvSpeedBox && !mpvSpeedBox.popup.visible)
+            mpvSpeedBox.currentIndex = idx
+    }
     function stepSpeed(delta) {
-        var idx = Math.max(0, Math.min(page.speedModel.length - 1, speedBox.currentIndex + delta))
+        // Derive from the setting, not from whichever box is visible.
+        var idx = Math.max(0, Math.min(page.speedModel.length - 1, page.speedIndex() + delta))
         settingsManager.speed = parseFloat(page.speedModel[idx])
     }
     // Cached duration so the seek slider doesn't call durSec() per eval.
@@ -331,7 +341,7 @@ Page {
         mpvController.setVolume(settingsManager.volume)
         mpvController.setSpeed(settingsManager.speed)
         player.playbackRate = settingsManager.speed
-        speedBox.currentIndex = page.speedIndex()
+        page.refreshSpeedBoxes()
         // NOTE: audio.volume keeps its declarative binding
         // (audio.volume: settingsManager.volume) — do not assign here.
         page.qualityModel = settingsManager.qualityCapOptions()
@@ -366,8 +376,7 @@ Page {
             // setting is the single source of truth for speed.
             mpvController.setSpeed(settingsManager.speed)
             player.playbackRate = settingsManager.speed
-            if (speedBox && !speedBox.popup.visible)
-                speedBox.currentIndex = page.speedIndex()
+            page.refreshSpeedBoxes()
         }
         function onQualityCapChanged() {
             if (qualityBox && !qualityBox.popup.visible)
@@ -434,7 +443,8 @@ Page {
         if (shortcutsPopup.opened)
             return true
         if (subBox.activeFocus || audioBox.activeFocus || qualityBox.activeFocus
-                || speedBox.activeFocus || seek.activeFocus || volumeSlider.activeFocus)
+                || speedBox.activeFocus || mpvSpeedBox.activeFocus
+                || seek.activeFocus || volumeSlider.activeFocus)
             return true
         var item = Window.window ? Window.window.activeFocusItem : null
         if (!item)
@@ -466,7 +476,8 @@ Page {
         if (shortcutsPopup.opened)
             return true
         if (subBox.activeFocus || audioBox.activeFocus || qualityBox.activeFocus
-                || speedBox.activeFocus || seek.activeFocus || volumeSlider.activeFocus)
+                || speedBox.activeFocus || mpvSpeedBox.activeFocus
+                || seek.activeFocus || volumeSlider.activeFocus)
             return true
         var item = Window.window ? Window.window.activeFocusItem : null
         // These controls consume arrow keys natively.
@@ -916,6 +927,29 @@ Page {
                                 ToolTip.text: qsTr("Max quality (next video)")
                                 ToolTip.visible: hovered
                             }
+                            Label {
+                                text: qsTr("Speed:")
+                                color: effectiveTheme.textColor
+                                opacity: 0.7
+                                font.pixelSize: 12
+                            }
+                            ComboBox {
+                                id: mpvSpeedBox
+                                objectName: "mpvSpeedBox"
+                                Layout.preferredWidth: 80
+                                model: page.speedModel
+                                currentIndex: 2
+                                palette.text: effectiveTheme.textColor
+                                palette.buttonText: effectiveTheme.textColor
+                                palette.button: effectiveTheme.qccButton
+                                palette.highlight: effectiveTheme.qccHighlight
+                                palette.highlightedText: effectiveTheme.qccHighlightedText
+                                onActivated: function(idx) {
+                                    settingsManager.speed = parseFloat(page.speedModel[idx])
+                                }
+                                ToolTip.text: qsTr("Playback speed ([ / ])")
+                                ToolTip.visible: hovered
+                            }
                         }
                     }
 
@@ -1015,6 +1049,9 @@ Page {
                             ToolTip.visible: hovered
                         }
                         Label {
+                            // On the mpv path Speed lives in the options row
+                            // next to Quality; here it is the fallback control.
+                            visible: !page.effectiveMpv
                             text: qsTr("Speed:")
                             color: effectiveTheme.textColor
                             font.pixelSize: 12
@@ -1023,6 +1060,7 @@ Page {
                         ComboBox {
                             id: speedBox
                             objectName: "speedBox"
+                            visible: !page.effectiveMpv
                             Layout.preferredWidth: 80
                             model: page.speedModel
                             currentIndex: 2

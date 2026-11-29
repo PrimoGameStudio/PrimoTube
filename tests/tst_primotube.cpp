@@ -831,6 +831,23 @@ private slots:
         QVERIFY(src.contains(QStringLiteral("searchBackend.search(q, settingsManager.maxResults)")));
     }
 
+    void testPlayerPageSpeedControls() {
+        // Two speed boxes must stay in sync through the shared helper; QML
+        // isn't evaluated by these tests, so guard the source directly.
+        const QString path = QStringLiteral(PRIMOTUBE_SOURCE_DIR)
+                             + QStringLiteral("/qml/PlayerPage.qml");
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text),
+                 qPrintable(QStringLiteral("Cannot read %1").arg(path)));
+        const QString src = QString::fromUtf8(file.readAll());
+        QVERIFY(src.contains(QStringLiteral("id: mpvSpeedBox")));
+        QVERIFY(src.contains(QStringLiteral("id: speedBox")));
+        QVERIFY(src.contains(QStringLiteral("function refreshSpeedBoxes()")));
+        QVERIFY(src.contains(QStringLiteral("page.refreshSpeedBoxes()")));
+        // stepSpeed must derive from the setting, not a single visible box.
+        QVERIFY(!src.contains(QStringLiteral("speedBox.currentIndex + delta")));
+    }
+
     void testDownloadArgvOrder() {
         // Regression: the android fallback used to insert its options after
         // "-o", so yt-dlp consumed "--extractor-args" as the output template.
