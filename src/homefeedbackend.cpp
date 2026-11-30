@@ -1,9 +1,20 @@
 #include "homefeedbackend.h"
 #include "channelutils.h"
+#include "durablejson.h"
 
+#include <QDateTime>
+#include <QDebug>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSettings>
 #include <algorithm>
+
+namespace {
+constexpr char kFeedName[] = "homeFeed";
+constexpr int kMaxFeedBytes = 5 * 1024 * 1024;
+constexpr char kLastRefreshKey[] = "homeFeedLastRefresh";
+} // namespace
 
 HomeFeedBackend::HomeFeedBackend(VideoModel *model, QObject *parent)
     : QObject(parent)
@@ -12,6 +23,28 @@ HomeFeedBackend::HomeFeedBackend(VideoModel *model, QObject *parent)
 {
     connect(m_process, &QProcess::finished, this, &HomeFeedBackend::onProcessFinished);
     connect(m_process, &QProcess::errorOccurred, this, &HomeFeedBackend::onProcessError);
+    loadSavedFeed();
+}
+
+bool HomeFeedBackend::shouldAutoRefresh(qint64 lastSecs, qint64 nowSecs, int intervalSecs)
+{
+    if (intervalSecs <= 0)
+        return true;
+    if (lastSecs <= 0 || nowSecs < lastSecs)
+        return true;
+    return (nowSecs - lastSecs) >= intervalSecs;
+}
+
+bool HomeFeedBackend::isValidChannelKey(const QString &key)
+{
+    const QString k = key.trimmed();
+    if (k.isEmpty())
+        return false;
+    if (k.contains(QStringLiteral("://")))
+        return ChannelUtils::isAllowedChannelUrl(k);
+    if (k.startsWith(QLatin1Char('@')))
+        return ChannelUtils::isChannelUrl(k);
+    return ChannelUtils::isPlausibleChannelId(k);
 }
 
 void HomeFeedBackend::sortNewestFirst(QVector<VideoItem> &items)
@@ -40,6 +73,7 @@ void HomeFeedBackend::refresh(const QVariantList &channels)
     }
     if (pending.isEmpty()) {
         m_lastError.clear();
+        emit loadError({});
         setStatusText(tr("Subscribe to channels to build your Home feed."));
         return;
     }
@@ -49,14 +83,44 @@ void HomeFeedBackend::refresh(const QVariantList &channels)
     m_done = 0;
     m_failed = 0;
     m_accum.clear();
-    m_accum.reserve(pending.size() * kPerChannel);
+    m_accum.reserve(pending.size() * m_perChannel);
     m_firstError.clear();
     m_lastError.clear();
+    emit loadError({});
     m_videoCount = 0;
     emit videosChanged();
     setLoading(true);
+    recordRefresh();
     emit progressChanged();
     startNext();
+}
+
+void HomeFeedBackend::recordRefresh()
+{
+    QSettings settings;
+    settings.setValue(QString::fromLatin1(kLastRefreshKey), QDateTime::currentSecsSinceEpoch());
+    settings.sync();
+}
+
+void HomeFeedBackend::autoRefresh(const QVariantList &channels)
+{
+    if (m_loading || channels.isEmpty())
+        return;
+    QSettings settings;
+    const qint64 last = settings.value(QString::fromLatin1(kLastRefreshKey), 0).toLongLong();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (!shouldAutoRefresh(last, now, kAutoRefreshSecs))
+        return;
+    refresh(channels);
+}
+
+void HomeFeedBackend::setVideosPerChannel(int count)
+{
+    const int bounded = qBound(1, count, 10);
+    if (m_perChannel == bounded)
+        return;
+    m_perChannel = bounded;
+    // Affects the next refresh; the current feed stays as-is.
 }
 
 void HomeFeedBackend::cancel()
@@ -78,9 +142,15 @@ void HomeFeedBackend::startNext()
     }
     const PendingChannel &next = m_pending.first();
     setStatusText(tr("Loading %1 (%2/%3)…").arg(next.title.isEmpty() ? next.key : next.title).arg(m_done + 1).arg(m_done + m_pending.size()));
+    // Subscription data is persisted JSON: never interpolate an unchecked
+    // key into a URL handed to yt-dlp.
+    if (!isValidChannelKey(next.key)) {
+        failCurrent(tr("Invalid channel reference: %1").arg(next.key.left(80)));
+        return;
+    }
     QString videosUrl = ChannelUtils::channelVideosUrl(next.key);
     if (videosUrl.isEmpty()) {
-        // Bare UC… channel id (same rule as ChannelBackend).
+        // Plausible bare UC… channel id (same rule as ChannelBackend).
         videosUrl = QStringLiteral("https://www.youtube.com/channel/%1/videos").arg(next.key);
     }
     m_procGen = m_generation;
@@ -91,8 +161,26 @@ void HomeFeedBackend::startNext()
                          QStringLiteral("--flat-playlist"),
                          QStringLiteral("--no-warnings"),
                          QStringLiteral("--socket-timeout"), QStringLiteral("20"),
-                         QStringLiteral("--playlist-end"), QString::number(kPerChannel),
+                         QStringLiteral("--playlist-end"), QString::number(m_perChannel),
                      });
+}
+
+void HomeFeedBackend::failCurrent(const QString &reason)
+{
+    if (m_pending.isEmpty())
+        return;
+    const PendingChannel cur = m_pending.takeFirst();
+    ++m_done;
+    ++m_failed;
+    if (m_firstError.isEmpty())
+        m_firstError = reason.isEmpty()
+            ? tr("Could not load %1.").arg(cur.title.isEmpty() ? cur.key : cur.title)
+            : reason;
+    emit progressChanged();
+    if (m_pending.isEmpty())
+        finish(false);
+    else
+        startNext();
 }
 
 void HomeFeedBackend::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
@@ -204,6 +292,7 @@ void HomeFeedBackend::finish(bool cancelled)
     sortNewestFirst(m_accum);
     m_model->setItems(m_accum);
     m_videoCount = m_accum.size();
+    saveFeed();
     setLoading(false);
     if (m_videoCount == 0) {
         m_lastError = m_firstError.isEmpty() ? tr("No recent videos found.") : m_firstError;
@@ -215,11 +304,80 @@ void HomeFeedBackend::finish(bool cancelled)
         emit loadError(m_lastError);
     } else {
         m_lastError.clear();
+        emit loadError({});
         setStatusText(tr("%n video(s) from %1 channel(s).", nullptr, m_videoCount).arg(m_done));
     }
     m_pending.clear();
     emit videosChanged();
     emit progressChanged();
+}
+
+void HomeFeedBackend::saveFeed() const
+{
+    QJsonArray arr;
+    for (const VideoItem &item : m_accum) {
+        QJsonObject obj;
+        obj[QStringLiteral("videoId")] = item.videoId;
+        obj[QStringLiteral("title")] = item.title;
+        obj[QStringLiteral("channel")] = item.channel;
+        obj[QStringLiteral("channelId")] = item.channelId;
+        obj[QStringLiteral("channelUrl")] = item.channelUrl;
+        obj[QStringLiteral("thumbnail")] = item.thumbnail;
+        obj[QStringLiteral("watchUrl")] = item.watchUrl;
+        obj[QStringLiteral("durationString")] = item.durationString;
+        obj[QStringLiteral("duration")] = item.duration;
+        obj[QStringLiteral("description")] = item.description;
+        obj[QStringLiteral("timestamp")] = item.timestamp;
+        obj[QStringLiteral("uploadDate")] = item.uploadDate;
+        arr.append(obj);
+    }
+    QString error;
+    const QByteArray bytes = QJsonDocument(arr).toJson(QJsonDocument::Compact);
+    if (!DurableJson::write(kFeedName, bytes, &error))
+        qWarning() << "HomeFeedBackend: could not save feed -" << error;
+}
+
+void HomeFeedBackend::loadSavedFeed()
+{
+    if (!m_model)
+        return;
+    const QByteArray bytes = DurableJson::read(kFeedName, kMaxFeedBytes);
+    if (bytes.isEmpty())
+        return;
+    QJsonParseError err{};
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isArray()) {
+        qWarning() << "HomeFeedBackend: ignoring corrupt saved feed";
+        return;
+    }
+    QVector<VideoItem> items;
+    for (const QJsonValue &v : doc.array()) {
+        const QJsonObject obj = v.toObject();
+        VideoItem item;
+        item.videoId = obj.value(QStringLiteral("videoId")).toString().trimmed();
+        item.title = obj.value(QStringLiteral("title")).toString();
+        if (item.videoId.isEmpty() || item.title.isEmpty())
+            continue;
+        item.channel = obj.value(QStringLiteral("channel")).toString();
+        item.channelId = obj.value(QStringLiteral("channelId")).toString();
+        item.channelUrl = obj.value(QStringLiteral("channelUrl")).toString();
+        item.thumbnail = obj.value(QStringLiteral("thumbnail")).toString();
+        item.watchUrl = obj.value(QStringLiteral("watchUrl")).toString();
+        item.durationString = obj.value(QStringLiteral("durationString")).toString();
+        item.duration = obj.value(QStringLiteral("duration")).toInt(0);
+        item.description = obj.value(QStringLiteral("description")).toString();
+        item.timestamp = static_cast<qint64>(obj.value(QStringLiteral("timestamp")).toDouble(0));
+        item.uploadDate = obj.value(QStringLiteral("uploadDate")).toString();
+        items.append(item);
+    }
+    if (items.isEmpty())
+        return;
+    sortNewestFirst(items);
+    m_accum = items;
+    m_model->setItems(items);
+    m_videoCount = items.size();
+    setStatusText(tr("Showing saved feed (%1 videos) — Refresh for the latest.").arg(m_videoCount));
+    emit videosChanged();
 }
 
 void HomeFeedBackend::setLoading(bool value)

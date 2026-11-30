@@ -2,6 +2,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -62,6 +65,22 @@ private slots:
         QCOMPARE(settings.maxResults(), 1);
         settings.setMaxResults(15);
         QCOMPARE(settings.maxResults(), 15);
+
+        // Home feed size is bounded, persisted and notified.
+        QCOMPARE(settings.videosPerChannel(), 3);
+        QSignalSpy feedSpy(&settings, &SettingsManager::videosPerChannelChanged);
+        settings.setVideosPerChannel(7);
+        QCOMPARE(settings.videosPerChannel(), 7);
+        QCOMPARE(feedSpy.count(), 1);
+        settings.setVideosPerChannel(99);
+        QCOMPARE(settings.videosPerChannel(), 10);
+        settings.setVideosPerChannel(0);
+        QCOMPARE(settings.videosPerChannel(), 1);
+        {
+            SettingsManager reloaded;
+            QCOMPARE(reloaded.videosPerChannel(), 1);
+        }
+        settings.setVideosPerChannel(3);
 
         // Test volume bounding
         settings.setVolume(1.5);
@@ -1151,6 +1170,57 @@ private slots:
         QCOMPARE(items.at(0).videoId, QString("new"));
         QCOMPARE(items.at(1).videoId, QString("old"));
         QCOMPARE(items.at(2).videoId, QString("nodate"));
+    }
+
+    void testHomeFeedAutoRefreshAndKeys() {
+        // Throttle is pure so no network/process is involved.
+        QVERIFY(!HomeFeedBackend::shouldAutoRefresh(100, 100 + 60, 15 * 60)); // recent
+        QVERIFY(HomeFeedBackend::shouldAutoRefresh(100, 100 + 16 * 60, 15 * 60)); // stale
+        QVERIFY(!HomeFeedBackend::shouldAutoRefresh(100, 100 + 60, 24 * 60 * 60));
+        QVERIFY(HomeFeedBackend::shouldAutoRefresh(0, 100, 60));
+        QVERIFY(HomeFeedBackend::shouldAutoRefresh(100, 50, 60)); // clock skew
+        // Channel keys from persisted subscriptions must be safe to use.
+        QVERIFY(HomeFeedBackend::isValidChannelKey(QStringLiteral("UC1234567890123456789012")));
+        QVERIFY(HomeFeedBackend::isValidChannelKey(QStringLiteral("@Channel")));
+        QVERIFY(HomeFeedBackend::isValidChannelKey(QStringLiteral("https://www.youtube.com/@Channel")));
+        QVERIFY(!HomeFeedBackend::isValidChannelKey(QStringLiteral("../../etc/passwd")));
+        QVERIFY(!HomeFeedBackend::isValidChannelKey(QStringLiteral("http://evil.example/@Channel")));
+        QVERIFY(!HomeFeedBackend::isValidChannelKey(QString()));
+    }
+
+    void testHomeFeedPersistenceAndErrorNotify() {
+        const QString name = QStringLiteral("homeFeed");
+        QFile::remove(DurableJson::filePath(name));
+        QJsonArray arr;
+        QJsonObject a;
+        a[QStringLiteral("videoId")] = QStringLiteral("saved1");
+        a[QStringLiteral("title")] = QStringLiteral("Saved One");
+        a[QStringLiteral("timestamp")] = 200;
+        QJsonObject b;
+        b[QStringLiteral("videoId")] = QStringLiteral("saved2");
+        b[QStringLiteral("title")] = QStringLiteral("Saved Two");
+        b[QStringLiteral("timestamp")] = 100;
+        arr << b << a;
+        QString error;
+        QVERIFY(DurableJson::write(name, QJsonDocument(arr).toJson(QJsonDocument::Compact), &error));
+        {
+            VideoModel model;
+            HomeFeedBackend backend(&model);
+            QCOMPARE(backend.videoCount(), 2);
+            QCOMPARE(model.rowCount(), 2);
+            QCOMPARE(model.data(model.index(0, 0), VideoModel::VideoIdRole).toString(),
+                     QStringLiteral("saved1"));
+            QVERIFY(backend.statusText().contains(QStringLiteral("saved feed")));
+            QSignalSpy spy(&backend, &HomeFeedBackend::loadError);
+            backend.refresh({}); // no subscriptions: clears lastError
+            QCOMPARE(spy.count(), 1);
+            QVERIFY(spy.constFirst().at(0).toString().isEmpty());
+            backend.setVideosPerChannel(7);
+            QCOMPARE(backend.videosPerChannel(), 7);
+            backend.setVideosPerChannel(99);
+            QCOMPARE(backend.videosPerChannel(), 10);
+        }
+        QFile::remove(DurableJson::filePath(name));
     }
 
     void testVideoDetails() {        VideoDetails details;

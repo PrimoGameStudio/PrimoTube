@@ -16,6 +16,9 @@ a local watch history and favorites list.
 - Video details: description, view/like counts, upload date, subtitle languages
 - Downloads (best quality, merged to MP4 via ffmpeg)
 - Watch history (100 items) and favorites, persisted locally
+- Home tab with the latest uploads from your subscriptions, restored from a
+  local snapshot on startup and refreshed automatically when opened (15-minute
+  throttle); videos per channel is configurable in Settings
 - yt-dlp update check with in-app update banner
 - Configurable quality cap (Auto / 720p / 1080p / 4K)
 - MPRIS support (`org.mpris.MediaPlayer2.primotube`): metadata and

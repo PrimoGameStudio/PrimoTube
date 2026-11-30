@@ -347,6 +347,33 @@ Page {
                             }
                         }
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Videos per channel in Home:")
+                            color: effectiveTheme.textColor
+                        }
+                        SpinBox {
+                            id: homeFeedBox
+                            from: 1
+                            to: 10
+                            value: settingsManager.videosPerChannel
+                            editable: true
+                            palette.text: effectiveTheme.textColor
+                            palette.buttonText: effectiveTheme.textColor
+                            palette.button: effectiveTheme.qccButton
+                            onValueModified: settingsManager.videosPerChannel = value
+                            Connections {
+                                target: settingsManager
+                                function onVideosPerChannelChanged() {
+                                    if (homeFeedBox.value !== settingsManager.videosPerChannel)
+                                        homeFeedBox.value = settingsManager.videosPerChannel
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

@@ -39,7 +39,34 @@ Page {
         }
     }
 
-    Component.onCompleted: queryField.forceActiveFocus()
+    // Push the configured feed size into the backend and refresh lazily when
+    // the Home tab is actually used (the backend enforces the throttle).
+    function maybeAutoRefreshHome() {
+        if (tabBar.currentIndex !== 0 || homeFeedBackend.loading
+                || subscriptionsModel.count === 0)
+            return
+        homeFeedBackend.setVideosPerChannel(settingsManager.videosPerChannel)
+        homeFeedBackend.autoRefresh(subscriptionsModel.snapshot())
+    }
+
+    Component.onCompleted: {
+        queryField.forceActiveFocus()
+        homeFeedBackend.setVideosPerChannel(settingsManager.videosPerChannel)
+        page.maybeAutoRefreshHome()
+    }
+
+    Connections {
+        target: subscriptionsModel
+        function onCountChanged() { page.maybeAutoRefreshHome() }
+        function onDataChanged() { page.maybeAutoRefreshHome() }
+    }
+
+    Connections {
+        target: settingsManager
+        function onVideosPerChannelChanged() {
+            homeFeedBackend.setVideosPerChannel(settingsManager.videosPerChannel)
+        }
+    }
 
     header: ToolBar {
         background: Rectangle { color: effectiveTheme.surfaceColor }
@@ -89,6 +116,7 @@ Page {
 
             TabBar {
                 id: tabBar
+                onCurrentIndexChanged: page.maybeAutoRefreshHome()
                 Layout.fillWidth: true
                 // Material colors selected tab text, unselected text and the
                 // selection underline from these attached properties; the

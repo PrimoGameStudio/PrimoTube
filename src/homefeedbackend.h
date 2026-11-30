@@ -32,8 +32,17 @@ public:
 
     Q_INVOKABLE void refresh(const QVariantList &channels);
     Q_INVOKABLE void cancel();
+    // Refreshes only when the last refresh is older than the throttle
+    // window, so opening the Home tab repeatedly cannot spam yt-dlp.
+    Q_INVOKABLE void autoRefresh(const QVariantList &channels);
+    Q_INVOKABLE void setVideosPerChannel(int count);
+    int videosPerChannel() const { return m_perChannel; }
 
-    static constexpr int kPerChannel = 3;
+    static constexpr int kPerChannel = 3; // default / test baseline
+    static constexpr int kAutoRefreshSecs = 15 * 60;
+    // Pure helpers so the throttle and key validation are unit-testable.
+    static bool shouldAutoRefresh(qint64 lastSecs, qint64 nowSecs, int intervalSecs);
+    static bool isValidChannelKey(const QString &key);
     // Sort helper (newest first; unknown timestamps sink to the bottom,
     // stable by channel order).
     static void sortNewestFirst(QVector<VideoItem> &items);
@@ -59,6 +68,11 @@ private:
     void setStatusText(const QString &text);
     void startNext();
     void finish(bool cancelled);
+    void saveFeed() const;
+    void loadSavedFeed();
+    void recordRefresh();
+    // Marks the current channel as failed and advances to the next one.
+    void failCurrent(const QString &reason);
 
     VideoModel *m_model = nullptr;
     QProcess *m_process = nullptr;
@@ -74,4 +88,5 @@ private:
     QString m_statusText;
     QString m_lastError;
     int m_videoCount = 0;
+    int m_perChannel = kPerChannel;
 };

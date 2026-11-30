@@ -16,6 +16,7 @@ SettingsManager::SettingsManager(QObject *parent)
 
     m_downloadDirectory = m_settings.value(QStringLiteral("downloadDirectory"), defaultDir).toString();
     m_maxResults = qBound(1, m_settings.value(QStringLiteral("maxResults"), 10).toInt(), 50);
+    m_videosPerChannel = qBound(1, m_settings.value(QStringLiteral("videosPerChannel"), 3).toInt(), 10);
     m_volume = qBound(0.0, m_settings.value(QStringLiteral("volume"), 1.0).toDouble(), 1.0);
     m_speed = qBound(0.25, m_settings.value(QStringLiteral("speed"), 1.0).toDouble(), 4.0);
     const QString savedCap = m_settings.value(QStringLiteral("qualityCap"), QStringLiteral("Auto")).toString();
@@ -67,6 +68,21 @@ void SettingsManager::setMaxResults(int results)
     m_maxResults = bounded;
     persist(QStringLiteral("maxResults"), bounded);
     emit maxResultsChanged();
+}
+
+int SettingsManager::videosPerChannel() const
+{
+    return m_videosPerChannel;
+}
+
+void SettingsManager::setVideosPerChannel(int count)
+{
+    const int bounded = qBound(1, count, 10);
+    if (m_videosPerChannel == bounded)
+        return;
+    m_videosPerChannel = bounded;
+    persist(QStringLiteral("videosPerChannel"), bounded);
+    emit videosPerChannelChanged();
 }
 
 double SettingsManager::volume() const

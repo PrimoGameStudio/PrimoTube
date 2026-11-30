@@ -10,6 +10,7 @@ class SettingsManager : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString downloadDirectory READ downloadDirectory WRITE setDownloadDirectory NOTIFY downloadDirectoryChanged)
     Q_PROPERTY(int maxResults READ maxResults WRITE setMaxResults NOTIFY maxResultsChanged)
+    Q_PROPERTY(int videosPerChannel READ videosPerChannel WRITE setVideosPerChannel NOTIFY videosPerChannelChanged)
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
     Q_PROPERTY(QString qualityCap READ qualityCap WRITE setQualityCap NOTIFY qualityCapChanged)
@@ -39,6 +40,9 @@ public:
     int maxResults() const;
     void setMaxResults(int results);
 
+    int videosPerChannel() const;
+    void setVideosPerChannel(int count);
+
     double volume() const;
     void setVolume(double vol);
 
@@ -57,6 +61,7 @@ public:
 signals:
     void downloadDirectoryChanged();
     void maxResultsChanged();
+    void videosPerChannelChanged();
     void volumeChanged();
     void speedChanged();
     void qualityCapChanged();
@@ -71,6 +76,7 @@ private:
     QSettings m_settings;
     QString m_downloadDirectory;
     int m_maxResults;
+    int m_videosPerChannel = 3;
     double m_volume;
     double m_speed = 1.0;
     QString m_qualityCap;
