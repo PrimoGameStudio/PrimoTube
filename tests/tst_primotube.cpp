@@ -377,10 +377,15 @@ private slots:
         // session is active. mpv's "core-idle" (no file loaded) must never be
         // treated as loading, and a stale "paused-for-cache" event delivered
         // after stop()/EOF must not revive the spinner.
-        QVERIFY(!MpvController::shouldShowLoading(false, false));
-        QVERIFY(!MpvController::shouldShowLoading(false, true));
-        QVERIFY(!MpvController::shouldShowLoading(true, false));
-        QVERIFY(MpvController::shouldShowLoading(true, true));
+        QVERIFY(!MpvController::shouldShowLoading(false, false, false));
+        QVERIFY(!MpvController::shouldShowLoading(false, true, false));
+        QVERIFY(!MpvController::shouldShowLoading(false, true, true));
+        // Before the first frame the spinner stays up even without buffering.
+        QVERIFY(MpvController::shouldShowLoading(true, false, false));
+        QVERIFY(MpvController::shouldShowLoading(true, true, false));
+        // Afterwards only real buffering stalls bring it back.
+        QVERIFY(!MpvController::shouldShowLoading(true, false, true));
+        QVERIFY(MpvController::shouldShowLoading(true, true, true));
     }
 
     void testMpvLoadErrorSignalled() {

@@ -19,12 +19,20 @@ void *getProcAddress(void * /*ctx*/, const char *name)
 
 class MpvRenderer : public QQuickFramebufferObject::Renderer {
 public:
-    explicit MpvRenderer(MpvVideoItem *item)
+    // The mpv handle is captured on the GUI thread in createRenderer(); the
+    // render thread must never dereference the item's controller directly.
+    explicit MpvRenderer(MpvVideoItem *item, mpv_handle *mpv)
         : m_item(item)
+        , m_mpv(mpv)
     {
     }
 
     ~MpvRenderer() override
+    {
+        releaseContext();
+    }
+
+    void releaseContext()
     {
         if (m_item)
             QObject::disconnect(m_updateConn);
@@ -33,6 +41,7 @@ public:
             // touch the (possibly destroyed) item after this point.
             mpv_render_context_set_update_callback(m_ctx, nullptr, nullptr);
             mpv_render_context_free(m_ctx);
+            m_ctx = nullptr;
         }
         delete static_cast<QPointer<MpvVideoItem> *>(m_callbackCtx);
         m_callbackCtx = nullptr;
@@ -40,9 +49,8 @@ public:
 
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override
     {
-        if (!m_item || !m_item->controller() || !m_item->controller()->handle())
+        if (!m_mpv)
             return nullptr;
-        mpv_handle *mpv = m_item->controller()->handle();
         if (!m_ctx) {
             mpv_opengl_init_params glParams{getProcAddress, nullptr};
             mpv_render_param params[] = {
@@ -50,7 +58,7 @@ public:
                 {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &glParams},
                 {MPV_RENDER_PARAM_INVALID, nullptr},
             };
-            if (mpv_render_context_create(&m_ctx, mpv, params) < 0) {
+            if (mpv_render_context_create(&m_ctx, m_mpv, params) < 0) {
                 m_ctx = nullptr;
                 return nullptr;
             }
@@ -103,12 +111,21 @@ public:
 
     void synchronize(QQuickFramebufferObject *item) override
     {
-        Q_UNUSED(item)
-        // Pull latest size/state on the render thread if needed.
+        // synchronize() is the only place where the renderer may read item
+        // state from the render thread. Track handle changes and rebuild the
+        // render context against the new mpv instance.
+        auto *videoItem = static_cast<MpvVideoItem *>(item);
+        MpvController *controller = videoItem ? videoItem->controller() : nullptr;
+        mpv_handle *handle = controller ? controller->handle() : nullptr;
+        if (handle != m_mpv) {
+            releaseContext();
+            m_mpv = handle;
+        }
     }
 
 private:
     QPointer<MpvVideoItem> m_item = nullptr;
+    mpv_handle *m_mpv = nullptr;
     mpv_render_context *m_ctx = nullptr;
     QMetaObject::Connection m_updateConn;
     void *m_callbackCtx = nullptr;
@@ -141,7 +158,7 @@ QQuickFramebufferObject::Renderer *MpvVideoItem::createRenderer() const
     const bool gl = win && win->graphicsApi() == QSGRendererInterface::OpenGL;
     if (!gl || !m_controller || !m_controller->handle())
         return nullptr;
-    return new MpvRenderer(const_cast<MpvVideoItem *>(this));
+    return new MpvRenderer(const_cast<MpvVideoItem *>(this), m_controller->handle());
 }
 
 void MpvVideoItem::onWindowChanged(QQuickWindow *win)

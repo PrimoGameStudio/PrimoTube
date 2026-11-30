@@ -39,7 +39,7 @@ public:
     // A buffering spinner is only meaningful while a file session is active.
     // mpv's "core-idle" is deliberately *not* an input: it means no file is
     // loaded (e.g. just after stop()), which is the opposite of loading.
-    static bool shouldShowLoading(bool sessionActive, bool buffering);
+    static bool shouldShowLoading(bool sessionActive, bool buffering, bool playbackStarted);
     // mpv attaches a playlist_entry_id to START_FILE/END_FILE. Events from a
     // superseded load (or arriving before the new START_FILE) must not tear
     // down the new session. -1 means no entry id is known yet.
@@ -136,6 +136,9 @@ private:
     // True from load()/START_FILE until stop()/END_FILE. Gates the buffering
     // spinner so property events delivered during teardown can't restart it.
     bool m_sessionActive = false;
+    // False from load() until the first frame is displayed. Keeps the
+    // spinner up through slow yt-dlp/network startup, not just FILE_LOADED.
+    bool m_playbackStarted = false;
     // Playlist entry id of the active START_FILE; -1 until one arrives. Used
     // to discard END_FILE/eof events belonging to a superseded load.
     int64_t m_currentEntryId = -1;
