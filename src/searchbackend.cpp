@@ -21,10 +21,10 @@ bool isDirectOrPlaylistQuery(const QString &q)
         || q.startsWith(QStringLiteral("youtu.be"));
     if (looksLikeUrl) {
         if (q.contains(QStringLiteral("://")))
-            return ChannelUtils::isAllowedVideoUrl(q) || ChannelUtils::isChannelUrl(q);
+            return ChannelUtils::isAllowedPlaybackTarget(q) || ChannelUtils::isChannelUrl(q);
         // Schemeless www./youtube.com/youtu.be prefix: verify the host so
-        // www.evil.com/video is not treated as direct. isAllowedVideoUrl
-        // returns true for any schemeless string (bare id), so parse here.
+        // www.evil.com/video is not treated as direct. A strict playback
+        // target check would reject a schemeless URL, so parse the host here.
         const QUrl schemeless(QStringLiteral("https://") + q);
         if (ChannelUtils::isYouTubeHost(schemeless.host()))
             return true;
@@ -48,7 +48,7 @@ bool isDirectOrPlaylistQuery(const QString &q)
     // A URL with list= is only direct when it is an allowed YouTube URL.
     if (q.contains(QStringLiteral("list="))) {
         if (q.contains(QStringLiteral("://")))
-            return ChannelUtils::isAllowedVideoUrl(q) || ChannelUtils::isChannelUrl(q);
+            return ChannelUtils::isAllowedPlaybackTarget(q) || ChannelUtils::isChannelUrl(q);
         // Schemeless input: a spaceless token containing "list=" is not
         // enough — verify the host before treating it as a direct URL spec.
         // Otherwise www.evil.com/x?list=abc would be handed to yt-dlp, which

@@ -530,6 +530,18 @@ private slots:
         QVERIFY(!ChannelUtils::isAllowedVideoUrl("https://evil.com/?youtu.be"));
         QVERIFY(!ChannelUtils::isAllowedVideoUrl("ftp://www.youtube.com/watch?v=x"));
         QVERIFY(!ChannelUtils::isAllowedVideoUrl("https://evil.com/video"));
+        // The compatibility alias must now be just as strict as the canonical
+        // validator: arbitrary schemeless text is no longer a "video id".
+        for (const QString &arg : {QStringLiteral("-U"),
+                                   QStringLiteral("--extractor-args=x"),
+                                   QStringLiteral("../etc/passwd"),
+                                   QStringLiteral("just some search words")}) {
+            QVERIFY(!ChannelUtils::isAllowedVideoUrl(arg));
+            QCOMPARE(ChannelUtils::isAllowedVideoUrl(arg),
+                     ChannelUtils::isAllowedPlaybackTarget(arg));
+        }
+        QCOMPARE(ChannelUtils::isAllowedVideoUrl(QStringLiteral("dQw4w9WgXcQ")),
+                 ChannelUtils::isAllowedPlaybackTarget(QStringLiteral("dQw4w9WgXcQ")));
         // Strict host helper.
         QVERIFY(ChannelUtils::isYouTubeHost("www.youtube.com"));
         QVERIFY(ChannelUtils::isYouTubeHost("m.youtube.com"));
@@ -585,6 +597,10 @@ private slots:
             QStringLiteral("file:///etc/passwd"),
             QStringLiteral("http://169.254.169.254/latest/meta-data/"),
             QStringLiteral("https://youtube.com.evil.com/watch?v=x"),
+            // Option-like schemeless text must be rejected before any QProcess.
+            QStringLiteral("-U"),
+            QStringLiteral("--extractor-args=x"),
+            QStringLiteral("../etc/passwd"),
         };
         for (const QString &url : bad) {
             PlaybackResolver resolver;
@@ -598,6 +614,12 @@ private slots:
             download.download(url);
             QCOMPARE(downloadSpy.count(), 1);
             QVERIFY(!download.downloading());
+
+            VideoDetails details;
+            QSignalSpy detailSpy(&details, &VideoDetails::loadError);
+            details.fetch(url);
+            QCOMPARE(detailSpy.count(), 1);
+            QVERIFY(!details.loading());
         }
     }
 

@@ -24,7 +24,7 @@ void DownloadBackend::download(const QString &videoIdOrUrl)
     const QString id = videoIdOrUrl.trimmed();
     if (id.isEmpty())
         return;
-    if (!ChannelUtils::isAllowedVideoUrl(id)) {
+    if (!ChannelUtils::isAllowedPlaybackTarget(id)) {
         m_lastError = tr("Only YouTube video links are supported.");
         emit downloadError(m_lastError);
         return;

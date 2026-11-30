@@ -16,8 +16,9 @@ QString channelVideosUrl(const QString &query);
 // Absolute yt-dlp executable when found in PATH (avoids relying on bare
 // `PATH` lookup at every QProcess::start call site).
 QString ytdlpExecutable();
-// True for bare video ids or https URLs on YouTube hosts. Used to reject
-// file:/// and intranet URLs before they reach yt-dlp/mpv.
+// Strict alias of isAllowedPlaybackTarget(), kept for existing callers:
+// true only for a canonical 11-character video id or an http(s) URL on a
+// YouTube host. Arbitrary schemeless strings are rejected.
 bool isAllowedVideoUrl(const QString &idOrUrl);
 // Strict validator for values that will be handed to yt-dlp or mpv as a
 // playback target: either an http(s) URL on a YouTube host, or a canonical

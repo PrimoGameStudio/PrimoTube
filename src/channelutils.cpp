@@ -122,18 +122,10 @@ bool isYouTubeHost(const QString &host)
 
 bool isAllowedVideoUrl(const QString &idOrUrl)
 {
-    const QString s = idOrUrl.trimmed();
-    if (s.isEmpty())
-        return false;
-    if (!s.contains(QStringLiteral("://")))
-        return true; // bare video id
-    const QUrl url(s);
-    if (!url.isValid())
-        return false;
-    const QString scheme = url.scheme().toLower();
-    if (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
-        return false;
-    return isYouTubeHost(url.host());
+    // Kept as a compatibility alias: this used to accept any schemeless
+    // string, which made every caller responsible for re-validating before
+    // forwarding it to yt-dlp/mpv. Delegate to the strict validator instead.
+    return isAllowedPlaybackTarget(idOrUrl);
 }
 
 bool isAllowedChannelUrl(const QString &url)

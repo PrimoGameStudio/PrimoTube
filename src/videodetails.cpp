@@ -20,7 +20,7 @@ void VideoDetails::fetch(const QString &videoIdOrUrl)
     const QString id = videoIdOrUrl.trimmed();
     if (id.isEmpty())
         return;
-    if (!ChannelUtils::isAllowedVideoUrl(id)) {
+    if (!ChannelUtils::isAllowedPlaybackTarget(id)) {
         ++m_generation; // invalidate any in-flight fetch before reporting
         m_hasPending = false;
         m_pendingUrl.clear();

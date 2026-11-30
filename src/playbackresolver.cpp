@@ -17,7 +17,7 @@ void PlaybackResolver::resolve(const QString &videoIdOrUrl)
     const QString id = videoIdOrUrl.trimmed();
     if (id.isEmpty())
         return;
-    if (!ChannelUtils::isAllowedVideoUrl(id)) {
+    if (!ChannelUtils::isAllowedPlaybackTarget(id)) {
         fail(tr("Only YouTube video links are supported."), {});
         return;
     }
